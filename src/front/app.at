@@ -61,7 +61,6 @@ widget App {
     model {
         var dark_mode bool = true
         var accent_color str = "indigo"
-
         // Expression engine: the full expression being built (e.g. "2*(3+4)").
         var expr str = ""
         // The live display (what the user sees in the big readout).
@@ -101,6 +100,17 @@ widget App {
         poct => pcur_fmt(.pentering, .pnum_hi, .pnum_lo, .pacc_hi, .pacc_lo, "OCT")
         pbin => pcur_fmt(.pentering, .pnum_hi, .pnum_lo, .pacc_hi, .pacc_lo, "BIN")
         pline => pline_calc(.pop, .pacc_hi, .pacc_lo, .pnum_hi, .pnum_lo, .pbase)
+    }
+
+    // PLAN-053 T-04：主题设计默认（独立默认腿）。theme="Auto" 经 pac
+    // `dep themes`（vendor/themes 固定快照）注册的官方树解析；mode 由既有
+    // dark_mode 状态驱动（宿主回写链 458 语义不变）。桌面内宿主策略完整
+    // 快照（family+mode）按 031 full-host 语义整体接管本默认（follow——
+    // pac theme 键保持缺省），独立/无宿主环境回落本默认；类目色豁免
+    // （bg-orange-500/bg-indigo-700）不映射，键位色彩编码原样（pac 注）。
+    design {
+        theme: "Auto"
+        mode: if .dark_mode { "dark" } else { "light" }
     }
 
     view {

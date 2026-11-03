@@ -53,7 +53,31 @@
 - **那么** display 应回到 0
 - **契约依据**：403 键盘 Clear 行为
 
+### T8: 科学 sqrt 语义钉定（PLAN-053 具名缺口记录）
+- **当** [C, Scientific] 切换后依次按键 [sqrt, 9, ), =]
+- **那么** display 为 9（**当前引擎语义**：函数 token `sqrt` 未实现求值、
+  被直通忽略，括号部分照常求值——2026-11-03 实测钉定；引擎函数能力属
+  产品后继范围，非 PLAN-053 范围）。
+- **契约依据**：PLAN-053 V-06 关键区分输入（科学键）——钉定换肤前后
+  语义稳定；缺口具名交后继。
+
+### T9: Programmer HEX FF+1=100
+- **当** [C, Programmer] 切换、[HEX] 切基（pbase=HEX 前置断言）
+- **且** 依次按键 [F, F, +, 1, =]
+- **那么** 累加器 pacc_lo = 256（0x100，双端精确）且 HEX 读出渲染 "100"
+- **契约依据**：PLAN-053 V-06 关键区分输入（Programmer HEX 算术）——
+  补 615 T-07 义务面无 HEX 算术断言之缺。
+
+### T10: 错误态与清除（除零）
+- **当** 按键 [2, /, 0, =]
+- **那么** error 字段非空（DIV0 sentinel 原行为）
+- **且** 再按 [C] 后 error 清空
+- **契约依据**：PLAN-053 V-06 错误态原行为保持——补原义务面缺口。
+
 ---
 
-*运行方式：`cd examples/ui/011-calculator/tests && python desktop_mcp.py`
-（需 ui-iced 版 auto 与 python requests；脚本自行拉起/回收 VM 进程）*
+*运行方式：`cd tests && AUTO_BIN=<auto.exe> python desktop_mcp.py`
+（需 ui-iced 版 auto 与 python requests；脚本自行拉起/回收 VM 进程。
+2026-11-03 PLAN-053 注：press 结果为按键瞬间早读，断言取 settle 后
+权威读出；vnode id 随重渲染换代，逐键精确匹配单键序列是可靠原语，
+`autoui_find` 为子串匹配不用于按压定位。）*

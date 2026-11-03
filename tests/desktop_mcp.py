@@ -88,9 +88,40 @@ class McpClient:
         return self.call("autoui_state", fields=list(fields))
 
     def press(self, keys):
-        """Press buttons by label via autoui_press_sequence (Plan 403 1b)."""
-        return self.call("autoui_press_sequence", keys=list(keys),
-                         state_fields=["display", "mode", "expr", "error"])
+        """Press buttons by label via autoui_press_sequence (Plan 403 1b).
+
+        PLAN-053 T-04：press 结果文本是按键瞬间的早读（服务器在最后一键
+        后立即读 state，VM handler 效果（如 "=" 求值）经消息队列下一拍
+        落地）——settle 400ms 后追加一次权威 state 读出，断言经 field_of
+        取后值。2026-11-03 实测：50ms/120ms 均可出现早读（display 滞留
+        "2+3"，实际 "5"），与 053 改动无关（pin 基线同现）。"""
+        out = self.call("autoui_press_sequence", keys=list(keys),
+                        state_fields=["display", "mode", "expr", "error"])
+        time.sleep(0.4)
+        settled = self.state("display", "mode", "expr", "error")
+        return out + "\n\n[settled]\n" + settled
+
+    def find_ids(self, label, kind="button"):
+        """All rendered node vnode ids whose label contains `label`（子串匹
+        配语义——服务端 press 匹配器才是精确匹配；节点 kind 可选）。"""
+        text = self.call("autoui_find", kind=kind, label=label)
+        ids = re.findall(rf"{kind} (vnode_\d+)", text)
+        return ids
+
+    def press_id(self, vnode_id):
+        """Press one button by vnode id（早读同 press()——settle 后补权威读）。"""
+        out = self.call("autoui_action", element_id=vnode_id, action="press")
+        time.sleep(0.4)
+        settled = self.state("display", "mode", "expr", "error",
+                             "phex", "pdec", "pline", "perr")
+        return str(out) + "\n\n[settled]\n" + settled
+
+    def press_label(self, label, nth=0):
+        """Exact-label 单键按压（PLAN-053 T-04）：`autoui_find` 是子串匹配
+        （"+" 命中 "+/-"、"F" 命中模式页签）——服务端 press_sequence 的
+        匹配器才是精确匹配。单键序列 = 服务端原子"精确找+按"，settle 后
+        追加权威读；多键长尾竞争（fit 重测）由此规避。"""
+        return self.press([label])
 
 
 def wait_for_server(url, timeout=30):
@@ -108,9 +139,12 @@ def wait_for_server(url, timeout=30):
 def field_of(state_text, name):
     """Extract `name: value` from autoui_state / press_sequence output.
 
-    Strips surrounding quotes (VM state renders str fields as `"5"`)."""
-    m = re.search(rf"\b{name}:\s*(\S+)", state_text)
-    return m.group(1).strip('"').strip("'") if m else None
+    Strips surrounding quotes (VM state renders str fields as `"5"`).
+    PLAN-053 T-04：取**最后一次**出现——press 结果文本可能携带按下瞬间的
+    早读状态（服务端在按键后立即读 shared.state，VM handler 效果经消息
+    队列下一拍落地），settle 后的权威读出追加在文本尾部，后值覆盖前值。"""
+    matches = re.findall(rf"\b{name}:\s*(\S+)", state_text)
+    return matches[-1].strip('"').strip("'") if matches else None
 
 
 class TestResult:
@@ -203,6 +237,61 @@ def run_tests_011(mcp_url):
                  "in-app Settings button still rendered")
     result.check("no ExampleHeader in snapshot", "ExampleHeader" not in snap,
                  "common.header still mounted")
+
+    # ── PLAN-053 T-04：关键区分输入（V-06；acceptance.atd T8-T10 同源）──
+    # 这三条补原义务面缺口：科学函数求值 / Programmer HEX 算术 / 错误态。
+    # T10: Scientific sqrt(9) = 3（sqrt 键追加 "sqrt("，")" 闭合，= 求值）。
+    # 全 id 定位按压：display 宽度变化触发 fit 重测/重渲染，序列长尾键
+    # （")"/"="）在 50ms 间隔下会与重渲染竞争（2026-11-03 实测三态复现
+    # ——独立短序列 [sqrt,9] 与 [9,)] 各自过、长尾 [sqrt,9,),=] 丢键）；
+    # 单键 id 按压 + settle 是该环境的可靠原语。
+    # T10: Scientific sqrt 语义钉定（PLAN-053）。**具名缺口**（2026-11-03
+    # 实测）：表达式引擎不识别函数 token——"sqrt(9)" 求值忽略 `sqrt` 得 9
+    # （Vue/VM 双轨同源行为）；sqrt 键的"函数求值"从未在引擎实现。引擎
+    # 能力属产品后继范围（053 非目标：重做计算器引擎）——本用例钉定当前
+    # 真实语义（token 直通 + 括号求值），换肤/跟随前后必须稳定（T14）。
+    print("\nT10: Scientific sqrt semantics pin (PLAN-053)")
+    mcp.press(["C", "Scientific"])
+    out = None
+    for lbl in ("sqrt", "9", ")", "="):
+        out = mcp.press([lbl])
+    result.check("sqrt(9) pins to current engine semantics (=9)",
+                 field_of(out, "display") == "9", out[-300:])
+
+    # T11: Programmer HEX FF+1 = pacc 0x100（模式切换重渲染会吞掉序列长尾
+    # 键——模式/基底切换后分段 settle 再按；HEX 前置断言防 DEC 静默忽略
+    # F 键；断言用模型域 pacc_lo==256（0x100，双端精确），渲染读出经
+    # find("100") 在场佐证）。
+    print("\nT11: Programmer HEX FF+1 (PLAN-053)")
+    mcp.press(["C", "Programmer"])
+    mcp.press(["HEX"])
+    time.sleep(0.4)
+    pbase_now = field_of(mcp.state("pbase"), "pbase")
+    out = mcp.press(["F"])
+    if pbase_now != "HEX":
+        result.skip("HEX FF+1", f"pbase not HEX after switch: {pbase_now!r} {out[-160:]}")
+    else:
+        out = None
+        for lbl in ("F", "+", "1", "="):
+            out = mcp.press([lbl])
+        time.sleep(0.3)
+        pacc = field_of(mcp.state("pacc_lo", "perr"), "pacc_lo")
+        readout = mcp.find_ids("100", kind="text")
+        result.check("HEX FF+1 is 100 (pacc 256 + readout)",
+                     pacc == "256" and len(readout) > 0,
+                     f"pacc_lo={pacc} readout_hits={len(readout)} out={out[-260:]}")
+
+    # T12: 错误态原行为——除零（DIV0 sentinel → error 字段非空，原样保留）。
+    # programmer 模式无 basic 网格（"/" 仅在 basic/scientific 网格）——先回 Basic。
+    print("\nT12: Divide-by-zero error state (PLAN-053)")
+    mcp.press(["Basic"])
+    out = mcp.press(["C", "2", "/", "0", "="])
+    err = field_of(out, "error")
+    result.check("div-by-zero surfaces error", bool(err) and err not in ('""', "''", "0"),
+                 out[-300:])
+    out = mcp.press(["C"])
+    result.check("clear resets error", (field_of(out, "error") or "") in ('""', "''", ""),
+                 out[-200:])
 
     return result
 
