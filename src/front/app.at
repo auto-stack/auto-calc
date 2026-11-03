@@ -20,6 +20,10 @@
 // 16-bit 肢对存储、肢运算库见 prog_util.at（双端 TS/VM 纯整型精确一致）。
 
 use prog_util: pdigit_val, pdigit_new_lo, pdigit_new_hi, pop_lo, pop_hi, pdiv, pcur_fmt, pline_calc
+// PLAN-053 T-04：官方主题包主题名导入（031 合同消费面——`dep themes` 声明
+// 使包可解析，本 use 把包内 pub 主题收进收集链；无此行 themes 树不注册，
+// design.theme/follow 宿主候选都会在 C-11 未注册拒绝）。
+use themes.themes: Auto
 
 // PLAN-637 B5 Phase B 映射（2026-09-17）：数字键 zinc-800/gray-200→bg-secondary、配字
 // white/gray-900→white/secondary-foreground；功能键行 zinc-700/gray-300→bg-muted、配字
