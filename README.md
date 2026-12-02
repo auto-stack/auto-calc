@@ -13,6 +13,18 @@ auto run
 auto run -r vm
 ```
 
+### ACE 桌面验收（PLAN-064 B-A11）
+
+使用已构建的候选 `auto-ui-tool`（带 `ace-vue` / `ace-bridge`）运行永久 ACE 验收套件（覆盖 `tests/acceptance.atd` T1–T10、双实例隔离、关闭/延迟输入/重开生命期与旧引擎名无回退反例）：
+
+```sh
+AUTO_UI_TOOL_BIN=<candidate>/auto-ui-tool.exe python -m unittest tests/ace_acceptance.py -v
+```
+
+当前支持格边界：
+- **ACE Iced/AV（包面）**：已通过 T1–T10、双实例隔离、关窗重开及 AutoOS 真实桌面 `launch:"ace"` 收编/聚焦/回收；
+- **ACE Vue（`AUTO_UI_ACE_VUE=1`）**：受上游单文件 widget 车道边界限制（`use prog_util:` 兄弟单元 + `computed` + `bind`），`auto gen` 在严格键下具名返回 `ace.vue-lane-unsupported`（不回落旧道），待上游 Vue 包面车道补齐后复验。
+
 前端端口：`17810`。
 
 共享 StyleKit 已固定在 `vendor/stylekit`，无需相邻 auto-lang 示例目录。
