@@ -22,7 +22,7 @@ AUTO_UI_TOOL_BIN=<candidate>/auto-ui-tool.exe python -m unittest tests/ace_accep
 ```
 
 当前支持格边界：
-- **ACE Iced/AV（包面）**：已通过 T1–T10、双实例隔离、关窗重开及 AutoOS 真实桌面 `launch:"ace"` 收编/聚焦/回收；
+- **ACE Iced/AV（包面）**：`tests/ace_acceptance.py` 已在独立 ACE 包面真窗覆盖 T1–T10、双实例隔离、关窗/延迟输入/重开生命期与旧引擎名无回退反例；AutoOS 桌面宿主 `launch:"ace"` 集成与组合切换在 `auto-os` PLAN-064 HOST/ASSEMBLY 跟踪；
 - **ACE Vue（`AUTO_UI_ACE_VUE=1`）**：受上游单文件 widget 车道边界限制（`use prog_util:` 兄弟单元 + `computed` + `bind`），`auto gen` 在严格键下具名返回 `ace.vue-lane-unsupported`（不回落旧道），待上游 Vue 包面车道补齐后复验。
 
 前端端口：`17810`。

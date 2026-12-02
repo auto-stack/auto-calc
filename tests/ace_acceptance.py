@@ -25,6 +25,7 @@ B_BASIC = 0
 B_SCI = 1
 B_PROG = 2
 B_CLEAR = 4
+B_PERCENT = 6
 B_DIV = 7
 B_7, B_8, B_9, B_MUL = 8, 9, 10, 11
 B_4, B_5, B_6, B_SUB = 12, 13, 14, 15
@@ -99,6 +100,10 @@ def run_ace_window(script_parts, instances=1, hold_ms=9000, min_frames=1):
         if not ev_path.is_file():
             raise AssertionError(f"evidence file missing after exit 0: {ev_path}")
         data = json.loads(ev_path.read_text(encoding="utf-8"))
+        if data.get("engine") != "package":
+            raise AssertionError(
+                f"expected ACE package engine, got {data.get('engine')!r}"
+            )
         return data, elapsed
 
 
@@ -109,7 +114,6 @@ def state_of(evidence, instance=0):
 class TestCalculatorAceAcceptance(unittest.TestCase):
     def test_t1_t2_structure_and_initial_state(self):
         ev, elapsed = run_ace_window([])
-        self.assertEqual(ev["engine"], "package")
         self.assertEqual(ev["node"], "App")
         self.assertEqual(ev["errors"], [])
         self.assertGreaterEqual(ev["frames_rendered"], 1)
@@ -151,18 +155,19 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         self.assertEqual(ev["errors"], [])
         st = state_of(ev)
         self.assertEqual(st["display"], "14")
+        self.assertEqual(st["expr_line"], "2+3*4 =")
         self.assertEqual(st["error"], "")
         print(f"  [t6a] {elapsed:.3f}s")
 
-    def test_t6b_scientific_mode_and_parens(self):
-        # Scientific mode switch + parenthesized expression (3 + 4) = 7.
+    def test_t6b_parens_override_precedence(self):
+        # (2 + 3) / 100 = 0.05 (dropping parens would evaluate 2 + 3/100 = 2.03).
         ev, elapsed = run_ace_window(
-            script_clicks([B_SCI, S_LPAREN, S_3, S_ADD, S_4, S_RPAREN, S_EQ])
+            script_clicks([B_LPAREN, B_2, B_ADD, B_3, B_RPAREN, B_PERCENT, B_EQ])
         )
         self.assertEqual(ev["errors"], [])
         st = state_of(ev)
-        self.assertEqual(st["mode"], "scientific")
-        self.assertEqual(st["display"], "7")
+        self.assertEqual(st["display"], "0.05")
+        self.assertEqual(st["expr_line"], "(2+3)/100 =")
         self.assertEqual(st["error"], "")
         print(f"  [t6b] {elapsed:.3f}s")
 
@@ -176,13 +181,19 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
     def test_t8a_scientific_pow(self):
         ev, elapsed = run_ace_window(script_clicks([B_SCI, S_2, S_POW, S_1, S_0, S_EQ]))
         self.assertEqual(ev["errors"], [])
-        self.assertEqual(state_of(ev)["display"], "1024")
+        st = state_of(ev)
+        self.assertEqual(st["mode"], "scientific")
+        self.assertEqual(st["display"], "1024")
+        self.assertEqual(st["expr_line"], "2^10 =")
         print(f"  [t8a] {elapsed:.3f}s")
 
     def test_t8b_scientific_sqrt_contract(self):
         ev, elapsed = run_ace_window(script_clicks([B_SCI, S_SQRT, S_9, S_RPAREN, S_EQ]))
         self.assertEqual(ev["errors"], [])
-        self.assertEqual(state_of(ev)["display"], "9")
+        st = state_of(ev)
+        self.assertEqual(st["mode"], "scientific")
+        self.assertEqual(st["display"], "9")
+        self.assertEqual(st["expr_line"], "sqrt(9) =")
         print(f"  [t8b] {elapsed:.3f}s")
 
     def test_t9_programmer_hex_arithmetic(self):
@@ -198,21 +209,29 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
     def test_t10a_divzero_sets_error(self):
         ev, elapsed = run_ace_window(script_clicks([B_2, B_DIV, B_0, B_EQ]))
         self.assertEqual(ev["errors"], [])
-        self.assertNotEqual(state_of(ev)["error"], "", "divide-by-zero must populate error")
+        st = state_of(ev)
+        self.assertEqual(st["expr_line"], "2/0 =")
+        self.assertEqual(st["error"], "Cannot divide by zero")
         print(f"  [t10a] {elapsed:.3f}s")
 
     def test_t10b_divzero_clear_recovery(self):
-        # 2 / 0 = -> Clear -> 7 verifies error cleared and normal input restored.
-        ev, elapsed = run_ace_window(script_clicks([B_2, B_DIV, B_0, B_EQ, B_CLEAR, B_7]))
+        # 2 / 0 = -> Clear directly (no trailing Digit that could mask a broken Clear).
+        ev, elapsed = run_ace_window(script_clicks([B_2, B_DIV, B_0, B_EQ, B_CLEAR]))
         self.assertEqual(ev["errors"], [])
+        log = ev.get("dispatch_log", [])
+        self.assertGreaterEqual(len(log), 5, f"expected 5 dispatched clicks: {log}")
+        before_clear = dict(log[3]["states"])
+        self.assertEqual(before_clear["error"], "Cannot divide by zero")
         st = state_of(ev)
         self.assertEqual(st["error"], "")
-        self.assertEqual(st["display"], "7")
+        self.assertEqual(st["display"], "0")
+        self.assertEqual(st["expr"], "")
+        self.assertEqual(st["expr_line"], "")
         print(f"  [t10b] {elapsed:.3f}s")
 
     def test_dual_instance_isolation(self):
         # Instance 0 enters "2" while Instance 1 enters "7": zero state cross-talk.
-        steps = ["1:click:0:17", "2:click:1:8"]
+        steps = [f"1:click:0:{B_2}", f"2:click:1:{B_7}"]
         ev, elapsed = run_ace_window(steps, instances=2)
         self.assertEqual(ev["errors"], [])
         self.assertEqual(state_of(ev, 0)["display"], "2")
@@ -220,10 +239,27 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [dual_iso] {elapsed:.3f}s")
 
     def test_close_late_click_and_reopen_lifecycle(self):
-        ev, elapsed = run_ace_window(["1:click:0:8", "2:close", "3:late", "4:reopen"])
+        ev, elapsed = run_ace_window([f"1:click:0:{B_7}", "2:close", "3:late", "4:reopen"])
         self.assertEqual(ev["errors"], [])
         sessions = ev.get("sessions", [])
         self.assertGreaterEqual(len(sessions), 2, f"expected close+reopen sessions: {sessions}")
+        first, second = sessions[0], sessions[1]
+        self.assertTrue(first.get("closed"), f"session 0 must be closed: {first}")
+        self.assertEqual(first.get("applies"), 1, f"pre-close click must apply once: {first}")
+        self.assertGreaterEqual(
+            first.get("late_dropped", 0), 1, f"late click after close must be dropped: {first}"
+        )
+        self.assertFalse(second.get("closed"), f"reopened session must stay open: {second}")
+        self.assertGreater(
+            second.get("generation", 0),
+            first.get("generation", 0),
+            f"reopened session generation must advance: {sessions}",
+        )
+        self.assertEqual(
+            state_of(ev)["display"],
+            "0",
+            "reopened session must start clean without leaking pre-close '7'",
+        )
         print(f"  [lifecycle] {elapsed:.3f}s")
 
     def test_negative_legacy_engine_refused_without_fallback(self):
