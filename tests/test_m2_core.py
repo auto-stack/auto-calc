@@ -35,7 +35,7 @@ class TestM2HistAndMemoryCore(unittest.TestCase):
             (p / "pac.at").write_text('name: "m2_core_test"\nversion: "0.1.0"\nscene: "ui"\n')
             front = p / "src" / "front"
             front.mkdir(parents=True)
-            for name in ("math_util.at", "format_util.at", "hist_util.at"):
+            for name in ("math_util.at", "dec_util.at", "format_util.at", "hist_util.at"):
                 shutil.copy2(SRC_FRONT / name, front / name)
 
             app_src = '''use hist_util: hist_push, hist_count, hist_get_expr, hist_get_res, hist_row_label, hist_btn_label, hist_page_info, mem_add, mem_sub

@@ -43,7 +43,7 @@ class TestM4ReleaseChecks(unittest.TestCase):
 
         at_files = sorted(SRC_FRONT.glob("*.at"))
         names = [f.name for f in at_files]
-        for required in ("app.at", "expr_util.at", "format_util.at", "hist_util.at", "math_util.at", "prog_util.at"):
+        for required in ("app.at", "dec_util.at", "expr_util.at", "format_util.at", "hist_util.at", "math_util.at", "prog_util.at"):
             self.assertIn(required, names)
 
         total_bytes = 0
@@ -56,7 +56,7 @@ class TestM4ReleaseChecks(unittest.TestCase):
             total_bytes += len(txt.encode("utf-8"))
             total_lines += txt.count("\n") + 1
         print(f"  [m4_footprint] {len(at_files)} .at modules, {total_lines} lines, {total_bytes / 1024:.1f} KiB")
-        self.assertLess(total_bytes, 200 * 1024, "pure .at source footprint should stay compact (<200 KiB)")
+        self.assertLess(total_bytes, 280 * 1024, "pure .at source footprint should stay compact (<280 KiB)")
 
     def test_autoui_style_hygiene_gate(self):
         if not AUDIT_SCRIPT.is_file():

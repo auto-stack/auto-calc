@@ -1,11 +1,13 @@
-// expr_util.at — Pure Auto recursive-descent expression evaluator, live preview,
-// intuitive percentage semantics, and everyday input-editing state machine.
-// Zero mutable-list pitfalls; 100% consistent across ACE AV, A2R, and Vue TS.
+// expr_util.at — Pure Auto v2.0 recursive-descent BigDecimal expression evaluator,
+// two-argument math functions (nCr, nPr, gcd, lcm, pow), physics constants,
+// intuitive percentage semantics, live preview, and mid-expression cursor editing.
+// Powered by arbitrary-precision dec_util.at; 100% consistent across ACE AV, A2R, and Vue TS.
 
-use math_util: m_pi, m_e, m_abs, m_is_nan, m_is_bad, m_digit_i, m_parse_num, m_parse_int, m_floor, m_ceil, m_mod, m_is_int, m_sqrt, m_cbrt, m_exp, m_ln, m_log10, m_log2, m_pow, m_sin, m_cos, m_tan, m_tan_singular, m_asin, m_acos, m_atan, m_sinh, m_cosh, m_tanh, m_asinh, m_acosh, m_atanh, m_fact
-use format_util: fmt_num_clean, fmt_grouped
+use math_util: m_digit_i, m_parse_int
+use dec_util: dec_is_err, dec_zero, dec_one, dec_from_int, dec_is_zero, dec_is_neg, dec_is_int, dec_neg, dec_abs, dec_norm, dec_parse, dec_cmp, dec_round_prec, dec_add, dec_sub, dec_mul, dec_div_prec, dec_mod, dec_floor, dec_ceil, dec_fmt, dec_pi, dec_e, dec_phi, dec_sqrt, dec_cbrt, dec_pow, dec_exp, dec_ln, dec_log10, dec_log2, dec_sin, dec_cos, dec_tan, dec_asin, dec_acos, dec_atan, dec_sinh, dec_cosh, dec_tanh, dec_asinh, dec_acosh, dec_atanh, dec_fact, dec_ncr, dec_npr, dec_gcd, dec_lcm, dec_to_fraction
+use format_util: fmt_grouped
 
-// ── Result packing: "<end_pos>|<float_str>" or "ERR:<CODE>" ──
+// ── Result packing: "<end_pos>#<dec_packed>" or "ERR:<CODE>" ──
 
 fn res_is_err(r str) bool {
     if r.len() >= 4 {
@@ -16,21 +18,18 @@ fn res_is_err(r str) bool {
     return false
 }
 
-fn res_ok(pos int, v float) str {
-    if m_is_nan(v) {
-        return "ERR:DOMAIN"
+fn res_ok(pos int, dec_v str) str {
+    if dec_is_err(dec_v) {
+        return dec_v
     }
-    if m_is_bad(v) {
-        return "ERR:OVERFLOW"
-    }
-    return pos.to_string() + "|" + v.to_string()
+    return pos.to_string() + "#" + dec_v
 }
 
-fn res_pipe(r str) int {
+fn res_hash(r str) int {
     var i int = 0
     var n int = r.len()
     while i < n {
-        if r.slice(i, i + 1) == "|" {
+        if r.slice(i, i + 1) == "#" {
             return i
         }
         i = i + 1
@@ -39,19 +38,15 @@ fn res_pipe(r str) int {
 }
 
 fn res_pos(r str) int {
-    var p int = res_pipe(r)
-    if p < 0 {
-        return 0
-    }
+    var p int = res_hash(r)
+    if p < 0 { return 0 }
     return m_parse_int(r.slice(0, p))
 }
 
-fn res_val(r str) float {
-    var p int = res_pipe(r)
-    if p < 0 {
-        return 0.0
-    }
-    return m_parse_num(r.slice(p + 1, r.len()))
+fn res_val(r str) str {
+    var p int = res_hash(r)
+    if p < 0 { return dec_zero() }
+    return r.slice(p + 1, r.len())
 }
 
 // ── Character classification (pure ASCII safe) ──
@@ -91,36 +86,22 @@ fn skip_ws(s str, pos int) int {
 
 fn starts_word(s str, pos int, word str) bool {
     var wlen int = word.len()
-    if pos + wlen > s.len() {
-        return false
-    }
-    if s.slice(pos, pos + wlen) != word {
-        return false
-    }
+    if pos + wlen > s.len() { return false }
+    if s.slice(pos, pos + wlen) != word { return false }
     if pos + wlen < s.len() {
-        var next str = s.slice(pos + wlen, pos + wlen + 1)
-        if is_ident_ch(next) {
-            return false
-        }
+        if is_ident_ch(s.slice(pos + wlen, pos + wlen + 1)) { return false }
     }
     return true
 }
 
-/// True when the slice s[start..end] is a simple trailing-percent term like "10%" or "15.5%"
-/// (no top-level * / ^ / mod inside), enabling intuitive A + B% = A + A*(B/100).
 fn is_simple_pct_slice(s str, start int, end int) bool {
     var a int = skip_ws(s, start)
     var b int = end
     while b > a && is_space(s.slice(b - 1, b)) {
         b = b - 1
     }
-    if b <= a {
-        return false
-    }
-    if s.slice(b - 1, b) != "%" {
-        return false
-    }
-    // Ensure there are no top-level * or / or ^ inside a..(b-1)
+    if b <= a { return false }
+    if s.slice(b - 1, b) != "%" { return false }
     var depth int = 0
     var i int = a
     while i < b - 1 {
@@ -128,122 +109,66 @@ fn is_simple_pct_slice(s str, start int, end int) bool {
         if c == "(" { depth = depth + 1 }
         if c == ")" { depth = depth - 1 }
         if depth == 0 {
-            if c == "*" || c == "/" || c == "^" {
-                return false
-            }
-            if starts_word(s, i, "mod") {
-                return false
-            }
+            if c == "*" || c == "/" || c == "^" { return false }
+            if starts_word(s, i, "mod") { return false }
         }
         i = i + 1
     }
     return true
 }
 
-// ── Function dispatch ──
+// ── Function dispatch (1-arg and 2-arg BigDecimal functions) ──
 
-fn apply_fn(name str, x float, ang str) str {
-    if name == "sqrt" {
-        if x < 0.0 { return "ERR:DOMAIN" }
-        return res_ok(0, m_sqrt(x))
-    }
-    if name == "cbrt" {
-        return res_ok(0, m_cbrt(x))
-    }
-    if name == "abs" {
-        return res_ok(0, m_abs(x))
-    }
-    if name == "floor" {
-        return res_ok(0, m_floor(x))
-    }
-    if name == "ceil" {
-        return res_ok(0, m_ceil(x))
-    }
-    if name == "exp" {
-        if x > 85.0 { return "ERR:OVERFLOW" }
-        return res_ok(0, m_exp(x))
-    }
-    if name == "ln" {
-        if x <= 0.0 { return "ERR:DOMAIN" }
-        return res_ok(0, m_ln(x))
-    }
-    if name == "log" || name == "log10" {
-        if x <= 0.0 { return "ERR:DOMAIN" }
-        return res_ok(0, m_log10(x))
-    }
-    if name == "log2" {
-        if x <= 0.0 { return "ERR:DOMAIN" }
-        return res_ok(0, m_log2(x))
-    }
-    if name == "sin" {
-        return res_ok(0, m_sin(x, ang))
-    }
-    if name == "cos" {
-        return res_ok(0, m_cos(x, ang))
-    }
-    if name == "tan" {
-        if m_tan_singular(x, ang) { return "ERR:DOMAIN" }
-        return res_ok(0, m_tan(x, ang))
-    }
-    if name == "asin" {
-        if x < -1.0 || x > 1.0 { return "ERR:DOMAIN" }
-        return res_ok(0, m_asin(x, ang))
-    }
-    if name == "acos" {
-        if x < -1.0 || x > 1.0 { return "ERR:DOMAIN" }
-        return res_ok(0, m_acos(x, ang))
-    }
-    if name == "atan" {
-        return res_ok(0, m_atan(x, ang))
-    }
-    if name == "sinh" {
-        if x > 85.0 || x < -85.0 { return "ERR:OVERFLOW" }
-        return res_ok(0, m_sinh(x))
-    }
-    if name == "cosh" {
-        if x > 85.0 || x < -85.0 { return "ERR:OVERFLOW" }
-        return res_ok(0, m_cosh(x))
-    }
-    if name == "tanh" {
-        return res_ok(0, m_tanh(x))
-    }
-    if name == "asinh" {
-        return res_ok(0, m_asinh(x))
-    }
-    if name == "acosh" {
-        if x < 1.0 { return "ERR:DOMAIN" }
-        return res_ok(0, m_acosh(x))
-    }
-    if name == "atanh" {
-        if x <= -1.0 || x >= 1.0 { return "ERR:DOMAIN" }
-        return res_ok(0, m_atanh(x))
-    }
+fn apply_fn1(name str, x str, ang str, work int) str {
+    if name == "sqrt" { return res_ok(0, dec_sqrt(x, work)) }
+    if name == "cbrt" { return res_ok(0, dec_cbrt(x, work)) }
+    if name == "abs" { return res_ok(0, dec_abs(x)) }
+    if name == "floor" { return res_ok(0, dec_floor(x)) }
+    if name == "ceil" { return res_ok(0, dec_ceil(x)) }
+    if name == "exp" { return res_ok(0, dec_exp(x, work)) }
+    if name == "ln" { return res_ok(0, dec_ln(x, work)) }
+    if name == "log" || name == "log10" { return res_ok(0, dec_log10(x, work)) }
+    if name == "log2" { return res_ok(0, dec_log2(x, work)) }
+    if name == "sin" { return res_ok(0, dec_sin(x, ang, work)) }
+    if name == "cos" { return res_ok(0, dec_cos(x, ang, work)) }
+    if name == "tan" { return res_ok(0, dec_tan(x, ang, work)) }
+    if name == "asin" { return res_ok(0, dec_asin(x, ang, work)) }
+    if name == "acos" { return res_ok(0, dec_acos(x, ang, work)) }
+    if name == "atan" { return res_ok(0, dec_atan(x, ang, work)) }
+    if name == "sinh" { return res_ok(0, dec_sinh(x, work)) }
+    if name == "cosh" { return res_ok(0, dec_cosh(x, work)) }
+    if name == "tanh" { return res_ok(0, dec_tanh(x, work)) }
+    if name == "asinh" { return res_ok(0, dec_asinh(x, work)) }
+    if name == "acosh" { return res_ok(0, dec_acosh(x, work)) }
+    if name == "atanh" { return res_ok(0, dec_atanh(x, work)) }
+    if name == "fact" { return res_ok(0, dec_fact(x)) }
     return "ERR:SYNTAX"
 }
 
-// ── Recursive-descent parser ──
-// Precedence: add (+ -) < mul (* / mod implicit*) < unary (+ -) < pow (^ right-assoc) < postfix (% !) < primary
+fn apply_fn2(name str, x str, y str, work int) str {
+    if name == "nCr" || name == "ncr" || name == "comb" { return res_ok(0, dec_ncr(x, y)) }
+    if name == "nPr" || name == "npr" || name == "perm" { return res_ok(0, dec_npr(x, y)) }
+    if name == "gcd" || name == "GCD" { return res_ok(0, dec_gcd(x, y)) }
+    if name == "lcm" || name == "LCM" { return res_ok(0, dec_lcm(x, y)) }
+    if name == "pow" { return res_ok(0, dec_pow(x, y, work)) }
+    if name == "mod" { return res_ok(0, dec_mod(x, y)) }
+    return "ERR:SYNTAX"
+}
 
-fn rd_primary(s str, pos int, ang str, ans float) str {
+// ── Recursive-descent parser (BigDecimal values) ──
+
+fn rd_primary(s str, pos int, ang str, ans str, work int) str {
     var i int = skip_ws(s, pos)
     var n int = s.len()
-    if i >= n {
-        return "ERR:SYNTAX"
-    }
+    if i >= n { return "ERR:SYNTAX" }
     var ch str = s.slice(i, i + 1)
-    // Parenthesized expression
     if ch == "(" {
-        var inner str = rd_add(s, i + 1, ang, ans)
-        if res_is_err(inner) {
-            return inner
-        }
+        var inner str = rd_add(s, i + 1, ang, ans, work)
+        if res_is_err(inner) { return inner }
         var p2 int = skip_ws(s, res_pos(inner))
-        if p2 >= n || s.slice(p2, p2 + 1) != ")" {
-            return "ERR:SYNTAX"
-        }
+        if p2 >= n || s.slice(p2, p2 + 1) != ")" { return "ERR:SYNTAX" }
         return res_ok(p2 + 1, res_val(inner))
     }
-    // Numeric literal (with optional scientific exponent e.g. 1.5e-6; keeps "2e" as 2 * e)
     if is_digit_ch(ch) || ch == "." {
         var j int = i
         var dot_count int = 0
@@ -262,19 +187,14 @@ fn rd_primary(s str, pos int, ang str, ans float) str {
                 }
             }
         }
-        if digit_count == 0 || dot_count > 1 {
-            return "ERR:SYNTAX"
-        }
-        // Check for scientific notation exponent: e/E followed by digit or (+/- then digit)
+        if digit_count == 0 || dot_count > 1 { return "ERR:SYNTAX" }
         if j < n {
             var ec str = s.slice(j, j + 1)
             if ec == "e" || ec == "E" {
                 var k int = j + 1
                 if k < n {
                     var sc str = s.slice(k, k + 1)
-                    if sc == "+" || sc == "-" {
-                        k = k + 1
-                    }
+                    if sc == "+" || sc == "-" { k = k + 1 }
                 }
                 if k < n && is_digit_ch(s.slice(k, k + 1)) {
                     while k < n && is_digit_ch(s.slice(k, k + 1)) {
@@ -284,10 +204,9 @@ fn rd_primary(s str, pos int, ang str, ans float) str {
                 }
             }
         }
-        var num_v float = m_parse_num(s.slice(i, j))
-        return res_ok(j, num_v)
+        var dv str = dec_parse(s.slice(i, j))
+        return res_ok(j, dv)
     }
-    // Identifier: constant or function call
     if is_alpha_ch(ch) {
         var j int = i
         while j < n && is_ident_ch(s.slice(j, j + 1)) {
@@ -295,66 +214,57 @@ fn rd_primary(s str, pos int, ang str, ans float) str {
         }
         var ident str = s.slice(i, j)
         var after int = skip_ws(s, j)
-        // Function call if followed by '('
         if after < n && s.slice(after, after + 1) == "(" {
-            var arg_r str = rd_add(s, after + 1, ang, ans)
-            if res_is_err(arg_r) {
-                return arg_r
+            var arg1 str = rd_add(s, after + 1, ang, ans, work)
+            if res_is_err(arg1) { return arg1 }
+            var sep_p int = skip_ws(s, res_pos(arg1))
+            if sep_p < n && s.slice(sep_p, sep_p + 1) == "," {
+                var arg2 str = rd_add(s, sep_p + 1, ang, ans, work)
+                if res_is_err(arg2) { return arg2 }
+                var end2 int = skip_ws(s, res_pos(arg2))
+                if end2 >= n || s.slice(end2, end2 + 1) != ")" { return "ERR:SYNTAX" }
+                var fn2 str = apply_fn2(ident, res_val(arg1), res_val(arg2), work)
+                if res_is_err(fn2) { return fn2 }
+                return res_ok(end2 + 1, res_val(fn2))
             }
-            var end_p int = skip_ws(s, res_pos(arg_r))
-            if end_p >= n || s.slice(end_p, end_p + 1) != ")" {
-                return "ERR:SYNTAX"
-            }
-            var fn_r str = apply_fn(ident, res_val(arg_r), ang)
-            if res_is_err(fn_r) {
-                return fn_r
-            }
-            return res_ok(end_p + 1, res_val(fn_r))
+            if sep_p >= n || s.slice(sep_p, sep_p + 1) != ")" { return "ERR:SYNTAX" }
+            var fn1 str = apply_fn1(ident, res_val(arg1), ang, work)
+            if res_is_err(fn1) { return fn1 }
+            return res_ok(sep_p + 1, res_val(fn1))
         }
-        // Constants
-        if ident == "pi" || ident == "PI" {
-            return res_ok(j, m_pi())
-        }
-        if ident == "e" || ident == "E" {
-            return res_ok(j, m_e())
-        }
-        if ident == "ans" || ident == "ANS" {
-            return res_ok(j, ans)
-        }
+        // Mathematical & physics constants (SI 2019 exact definitions)
+        if ident == "pi" || ident == "PI" { return res_ok(j, dec_pi(work)) }
+        if ident == "e" || ident == "E" { return res_ok(j, dec_e(work)) }
+        if ident == "phi" || ident == "PHI" { return res_ok(j, dec_phi(work)) }
+        if ident == "ans" || ident == "ANS" { return res_ok(j, ans) }
+        if ident == "c" { return res_ok(j, dec_parse("299792458")) }
+        if ident == "g" { return res_ok(j, dec_parse("9.80665")) }
+        if ident == "h" { return res_ok(j, dec_parse("6.62607015e-34")) }
+        if ident == "kB" { return res_ok(j, dec_parse("1.380649e-23")) }
+        if ident == "NA" { return res_ok(j, dec_parse("6.02214076e23")) }
         return "ERR:SYNTAX"
     }
     return "ERR:SYNTAX"
 }
 
-fn rd_postfix(s str, pos int, ang str, ans float) str {
-    var cur str = rd_primary(s, pos, ang, ans)
-    if res_is_err(cur) {
-        return cur
-    }
+fn rd_postfix(s str, pos int, ang str, ans str, work int) str {
+    var cur str = rd_primary(s, pos, ang, ans, work)
+    if res_is_err(cur) { return cur }
     var p int = res_pos(cur)
-    var v float = res_val(cur)
+    var v str = res_val(cur)
     var n int = s.len()
+    var pct_scale str = dec_parse("0.01")
     while true {
         var p2 int = skip_ws(s, p)
-        if p2 >= n {
-            break
-        }
+        if p2 >= n { break }
         var c str = s.slice(p2, p2 + 1)
         if c == "%" {
-            v = v * 0.01
+            v = dec_mul(v, pct_scale)
             p = p2 + 1
         } else {
             if c == "!" {
-                if v < 0.0 || !m_is_int(v) {
-                    return "ERR:DOMAIN"
-                }
-                if v > 34.0 {
-                    return "ERR:OVERFLOW"
-                }
-                v = m_fact(v)
-                if m_is_bad(v) {
-                    return "ERR:OVERFLOW"
-                }
+                v = dec_fact(v)
+                if dec_is_err(v) { return v }
                 p = p2 + 1
             } else {
                 break
@@ -364,95 +274,69 @@ fn rd_postfix(s str, pos int, ang str, ans float) str {
     return res_ok(p, v)
 }
 
-fn rd_pow(s str, pos int, ang str, ans float) str {
-    var left str = rd_postfix(s, pos, ang, ans)
-    if res_is_err(left) {
-        return left
-    }
+fn rd_pow(s str, pos int, ang str, ans str, work int) str {
+    var left str = rd_postfix(s, pos, ang, ans, work)
+    if res_is_err(left) { return left }
     var p int = skip_ws(s, res_pos(left))
-    var a float = res_val(left)
+    var a str = res_val(left)
     if p < s.len() && s.slice(p, p + 1) == "^" {
-        // Right-associative: exponent may start with unary +/- (e.g. 2^-3, 2^3^2 = 512)
-        var right str = rd_unary(s, p + 1, ang, ans)
-        if res_is_err(right) {
-            return right
-        }
-        var b float = res_val(right)
-        if a == 0.0 && b < 0.0 {
-            return "ERR:DIV0"
-        }
-        if a < 0.0 && !m_is_int(b) {
-            return "ERR:DOMAIN"
-        }
-        var pv float = m_pow(a, b)
+        var right str = rd_unary(s, p + 1, ang, ans, work)
+        if res_is_err(right) { return right }
+        var b str = res_val(right)
+        var pv str = dec_pow(a, b, work)
+        if dec_is_err(pv) { return pv }
         return res_ok(res_pos(right), pv)
     }
     return left
 }
 
-fn rd_unary(s str, pos int, ang str, ans float) str {
+fn rd_unary(s str, pos int, ang str, ans str, work int) str {
     var i int = skip_ws(s, pos)
-    if i >= s.len() {
-        return "ERR:SYNTAX"
-    }
+    if i >= s.len() { return "ERR:SYNTAX" }
     var ch str = s.slice(i, i + 1)
-    if ch == "+" {
-        return rd_unary(s, i + 1, ang, ans)
-    }
+    if ch == "+" { return rd_unary(s, i + 1, ang, ans, work) }
     if ch == "-" {
-        var r str = rd_unary(s, i + 1, ang, ans)
-        if res_is_err(r) {
-            return r
-        }
-        return res_ok(res_pos(r), 0.0 - res_val(r))
+        var r str = rd_unary(s, i + 1, ang, ans, work)
+        if res_is_err(r) { return r }
+        return res_ok(res_pos(r), dec_neg(res_val(r)))
     }
-    return rd_pow(s, i, ang, ans)
+    return rd_pow(s, i, ang, ans, work)
 }
 
-fn rd_mul(s str, pos int, ang str, ans float) str {
-    var left str = rd_unary(s, pos, ang, ans)
-    if res_is_err(left) {
-        return left
-    }
-    var acc float = res_val(left)
+fn rd_mul(s str, pos int, ang str, ans str, work int) str {
+    var left str = rd_unary(s, pos, ang, ans, work)
+    if res_is_err(left) { return left }
+    var acc str = res_val(left)
     var p int = res_pos(left)
     var n int = s.len()
     while true {
         var p2 int = skip_ws(s, p)
-        if p2 >= n {
-            break
-        }
+        if p2 >= n { break }
         var c str = s.slice(p2, p2 + 1)
         if c == "*" {
-            var rhs str = rd_unary(s, p2 + 1, ang, ans)
+            var rhs str = rd_unary(s, p2 + 1, ang, ans, work)
             if res_is_err(rhs) { return rhs }
-            acc = acc * res_val(rhs)
-            if m_is_bad(acc) { return "ERR:OVERFLOW" }
+            acc = dec_mul(acc, res_val(rhs))
             p = res_pos(rhs)
         } else {
             if c == "/" {
-                var rhs str = rd_unary(s, p2 + 1, ang, ans)
+                var rhs str = rd_unary(s, p2 + 1, ang, ans, work)
                 if res_is_err(rhs) { return rhs }
-                var bv float = res_val(rhs)
-                if bv == 0.0 { return "ERR:DIV0" }
-                acc = acc / bv
-                if m_is_bad(acc) { return "ERR:OVERFLOW" }
+                acc = dec_div_prec(acc, res_val(rhs), work)
+                if dec_is_err(acc) { return acc }
                 p = res_pos(rhs)
             } else {
                 if starts_word(s, p2, "mod") {
-                    var rhs str = rd_unary(s, p2 + 3, ang, ans)
+                    var rhs str = rd_unary(s, p2 + 3, ang, ans, work)
                     if res_is_err(rhs) { return rhs }
-                    var bv float = res_val(rhs)
-                    if bv == 0.0 { return "ERR:DIV0" }
-                    acc = m_mod(acc, bv)
+                    acc = dec_mod(acc, res_val(rhs))
+                    if dec_is_err(acc) { return acc }
                     p = res_pos(rhs)
                 } else {
-                    // Implicit multiplication: 2(3+4), (1+2)(3+4), 2pi, 2sin(30), 2e, 2ans
                     if c == "(" || is_alpha_ch(c) {
-                        var rhs str = rd_pow(s, p2, ang, ans)
+                        var rhs str = rd_pow(s, p2, ang, ans, work)
                         if res_is_err(rhs) { return rhs }
-                        acc = acc * res_val(rhs)
-                        if m_is_bad(acc) { return "ERR:OVERFLOW" }
+                        acc = dec_mul(acc, res_val(rhs))
                         p = res_pos(rhs)
                     } else {
                         break
@@ -464,37 +348,30 @@ fn rd_mul(s str, pos int, ang str, ans float) str {
     return res_ok(p, acc)
 }
 
-fn rd_add(s str, pos int, ang str, ans float) str {
-    var left str = rd_mul(s, pos, ang, ans)
-    if res_is_err(left) {
-        return left
-    }
-    var acc float = res_val(left)
+fn rd_add(s str, pos int, ang str, ans str, work int) str {
+    var left str = rd_mul(s, pos, ang, ans, work)
+    if res_is_err(left) { return left }
+    var acc str = res_val(left)
     var p int = res_pos(left)
     var n int = s.len()
     while true {
         var p2 int = skip_ws(s, p)
-        if p2 >= n {
-            break
-        }
+        if p2 >= n { break }
         var c str = s.slice(p2, p2 + 1)
         if c == "+" || c == "-" {
             var rhs_start int = p2 + 1
-            var rhs str = rd_mul(s, rhs_start, ang, ans)
+            var rhs str = rd_mul(s, rhs_start, ang, ans, work)
             if res_is_err(rhs) { return rhs }
             var rhs_end int = res_pos(rhs)
-            var rv float = res_val(rhs)
-            // Intuitive percentage: A + B% = A + A*(B/100); A - B% = A - A*(B/100)
-            // Note: rd_postfix already multiplied B by 0.01, so rv == B/100.
+            var rv str = res_val(rhs)
             if is_simple_pct_slice(s, rhs_start, rhs_end) {
-                rv = acc * rv
+                rv = dec_mul(acc, rv)
             }
             if c == "+" {
-                acc = acc + rv
+                acc = dec_add(acc, rv)
             } else {
-                acc = acc - rv
+                acc = dec_sub(acc, rv)
             }
-            if m_is_bad(acc) { return "ERR:OVERFLOW" }
             p = rhs_end
         } else {
             break
@@ -505,7 +382,6 @@ fn rd_add(s str, pos int, ang str, ans float) str {
 
 // ── Public Evaluation & Preview Entrypoints ──
 
-/// Auto-close trailing unclosed '(' (e.g. "sin(30" -> "sin(30)").
 pub fn auto_close_parens(expr str) str {
     var open int = 0
     var i int = 0
@@ -527,111 +403,177 @@ pub fn auto_close_parens(expr str) str {
     return out
 }
 
-/// Evaluate expression string. Returns "OK:<clean_num>" or "ERR:DIV0|DOMAIN|OVERFLOW|SYNTAX".
-pub fn eval_expr_full(expr str, ang str, ans_str str, fmt_mode str) str {
+/// Evaluate expression with configurable BigDecimal significant precision (e.g. 16 / 34 / 50).
+pub fn eval_expr_prec(expr str, ang str, ans_str str, fmt_mode str, prec int) str {
     var closed str = auto_close_parens(expr)
     var start int = skip_ws(closed, 0)
-    if start >= closed.len() {
-        return "ERR:SYNTAX"
-    }
-    var ans_v float = m_parse_num(ans_str)
-    var r str = rd_add(closed, start, ang, ans_v)
-    if res_is_err(r) {
-        return r
-    }
+    if start >= closed.len() { return "ERR:SYNTAX" }
+    var ans_v str = dec_parse(ans_str)
+    if dec_is_err(ans_v) { ans_v = dec_zero() }
+    var p int = prec
+    if p < 8 { p = 16 }
+    var work int = p + 4
+    var r str = rd_add(closed, start, ang, ans_v, work)
+    if res_is_err(r) { return r }
     var end_p int = skip_ws(closed, res_pos(r))
-    if end_p != closed.len() {
-        return "ERR:SYNTAX"
+    if end_p != closed.len() { return "ERR:SYNTAX" }
+    var val str = dec_norm(res_val(r))
+    // Denoise fractional transcendental/division guard digits down to `p` significant digits
+    // while leaving exact arbitrary-length integers (100!, 2^100, 50-digit ints) untouched!
+    if !dec_is_int(val) {
+        val = dec_norm(dec_round_prec(val, p, 1))
     }
-    return "OK:" + fmt_num_clean(res_val(r), fmt_mode)
+    return "OK:" + dec_fmt(val, fmt_mode, p)
+}
+
+/// Default 34-digit (IEEE-754 decimal128 class) arbitrary-precision evaluator.
+pub fn eval_expr_full(expr str, ang str, ans_str str, fmt_mode str) str {
+    return eval_expr_prec(expr, ang, ans_str, fmt_mode, 34)
 }
 
 pub fn eval_is_ok(res str) bool {
-    if res.len() >= 3 && res.slice(0, 3) == "OK:" {
-        return true
-    }
+    if res.len() >= 3 && res.slice(0, 3) == "OK:" { return true }
     return false
 }
 
 pub fn eval_ok_val(res str) str {
-    if res.len() >= 3 {
-        return res.slice(3, res.len())
-    }
+    if res.len() >= 3 { return res.slice(3, res.len()) }
     return "0"
 }
 
 pub fn eval_err_msg(res str) str {
-    if res == "ERR:DIV0" {
-        return "Cannot divide by zero"
-    }
-    if res == "ERR:DOMAIN" {
-        return "Math domain error"
-    }
-    if res == "ERR:OVERFLOW" {
-        return "Overflow"
-    }
+    if res == "ERR:DIV0" { return "Cannot divide by zero" }
+    if res == "ERR:DOMAIN" { return "Math domain error" }
+    if res == "ERR:OVERFLOW" { return "Overflow" }
     return "Invalid expression"
 }
 
-/// True if expr contains at least one operator, paren, function, constant, or postfix.
+pub fn eval_err_msg_lang(res str, lang str) str {
+    if lang == "zh" {
+        if res == "ERR:DIV0" { return "不能除以零" }
+        if res == "ERR:DOMAIN" { return "数学定义域错误" }
+        if res == "ERR:OVERFLOW" { return "数值溢出" }
+        return "表达式语法错误"
+    }
+    return eval_err_msg(res)
+}
+
+/// Convert display numeric string to exact fraction when S<=>D mode is active.
+pub fn display_maybe_frac(disp str, frac_mode bool, just_eval bool) str {
+    if !frac_mode || !just_eval { return disp }
+    return dec_to_fraction(disp, 1000000)
+}
+
 fn has_computation(expr str) bool {
     var i int = 0
     var n int = expr.len()
     while i < n {
         var c str = expr.slice(i, i + 1)
-        if c == "+" || c == "*" || c == "/" || c == "^" || c == "%" || c == "!" || c == "(" {
+        if c == "+" || c == "*" || c == "/" || c == "^" || c == "%" || c == "!" || c == "(" || c == "," {
             return true
         }
-        if c == "-" && i > 0 {
-            return true
-        }
-        if is_alpha_ch(c) {
-            return true
-        }
+        if c == "-" && i > 0 { return true }
+        if is_alpha_ch(c) { return true }
         i = i + 1
     }
     return false
 }
 
-/// Live preview string ("= 14") shown softly below main readout while typing.
 pub fn preview_expr(expr str, ang str, ans_str str, fmt_mode str, just_eval bool) str {
-    if just_eval || expr == "" {
-        return ""
-    }
-    if !has_computation(expr) {
-        return ""
-    }
-    var r str = eval_expr_full(expr, ang, ans_str, fmt_mode)
+    return preview_expr_prec(expr, ang, ans_str, fmt_mode, just_eval, 34)
+}
+
+pub fn preview_expr_prec(expr str, ang str, ans_str str, fmt_mode str, just_eval bool, prec int) str {
+    if just_eval || expr == "" { return "" }
+    if !has_computation(expr) { return "" }
+    var r str = eval_expr_prec(expr, ang, ans_str, fmt_mode, prec)
     if eval_is_ok(r) {
         return "= " + fmt_grouped(eval_ok_val(r))
     }
     return ""
 }
 
+// ── Mid-expression Cursor Editing Helpers (v2.0) ──
+
+/// Render expression with a visible caret `|` when editing in the middle.
+pub fn expr_with_caret(expr str, cursor int, just_eval bool) str {
+    if just_eval || cursor < 0 || cursor >= expr.len() {
+        return fmt_grouped(expr)
+    }
+    return expr.slice(0, cursor) + "|" + expr.slice(cursor, expr.len())
+}
+
+pub fn cursor_move_left(expr str, cursor int) int {
+    var n int = expr.len()
+    if n == 0 { return -1 }
+    if cursor < 0 || cursor > n { return n - 1 }
+    if cursor > 0 { return cursor - 1 }
+    return 0
+}
+
+pub fn cursor_move_right(expr str, cursor int) int {
+    var n int = expr.len()
+    if cursor < 0 || cursor >= n - 1 { return -1 }
+    return cursor + 1
+}
+
+/// Insert `tok` at `cursor` (returns "<new_cursor>#<new_expr>").
+pub fn insert_at_cursor(expr str, cursor int, tok str) str {
+    var n int = expr.len()
+    if cursor < 0 || cursor >= n {
+        return "-1#" + expr + tok
+    }
+    var next str = expr.slice(0, cursor) + tok + expr.slice(cursor, n)
+    var nc int = cursor + tok.len()
+    if nc >= next.len() { return "-1#" + next }
+    return nc.to_string() + "#" + next
+}
+
+/// Delete one char (or whole token) immediately before `cursor` (returns "<new_cursor>#<new_expr>").
+pub fn backspace_at_cursor(expr str, cursor int) str {
+    var n int = expr.len()
+    if n == 0 { return "-1#" }
+    if cursor < 0 || cursor >= n {
+        return "-1#" + apply_backspace(expr)
+    }
+    if cursor == 0 {
+        return "0#" + expr
+    }
+    var head str = apply_backspace(expr.slice(0, cursor))
+    var tail str = expr.slice(cursor, n)
+    var nc int = head.len()
+    return nc.to_string() + "#" + head + tail
+}
+
+pub fn cursor_unpack_pos(packed str) int {
+    var p int = res_hash(packed)
+    if p <= 0 { return -1 }
+    var head str = packed.slice(0, p)
+    if head.slice(0, 1) == "-" { return -1 }
+    return m_parse_int(head)
+}
+
+pub fn cursor_unpack_expr(packed str) str {
+    var p int = res_hash(packed)
+    if p < 0 { return "" }
+    return packed.slice(p + 1, packed.len())
+}
+
 // ── Everyday Input Editing State Machine ──
 
 pub fn append_digit(expr str, d str, just_eval bool) str {
-    if just_eval {
-        return d
-    }
-    if expr == "0" {
-        return d
-    }
+    if just_eval { return d }
+    if expr == "0" { return d }
     return expr + d
 }
 
 pub fn append_dot(expr str, just_eval bool) str {
-    if just_eval || expr == "" {
-        return "0."
-    }
-    // Walk backward over trailing number segment to prevent duplicate '.'
+    if just_eval || expr == "" { return "0." }
     var i int = expr.len() - 1
     var saw_digit bool = false
     while i >= 0 {
         var c str = expr.slice(i, i + 1)
-        if c == "." {
-            return expr
-        }
+        if c == "." { return expr }
         if is_digit_ch(c) {
             saw_digit = true
             i = i - 1
@@ -639,9 +581,7 @@ pub fn append_dot(expr str, just_eval bool) str {
             break
         }
     }
-    if !saw_digit {
-        return expr + "0."
-    }
+    if !saw_digit { return expr + "0." }
     return expr + "."
 }
 
@@ -651,75 +591,48 @@ fn is_bin_op_ch(ch str) bool {
 
 pub fn append_op(expr str, op str, just_eval bool, ans_str str) str {
     var base str = expr
-    if just_eval {
-        base = ans_str
-    }
+    if just_eval { base = ans_str }
     if base == "" {
-        if op == "-" {
-            return "-"
-        }
+        if op == "-" { return "-" }
         return "0" + op
     }
     var n int = base.len()
     var last str = base.slice(n - 1, n)
-    // Allow unary minus after * / ^ (
-    if op == "-" && (last == "*" || last == "/" || last == "^" || last == "(") {
+    if op == "-" && (last == "*" || last == "/" || last == "^" || last == "(" || last == ",") {
         return base + "-"
     }
-    // Replace trailing binary operator so "2+*" becomes "2*"
     if is_bin_op_ch(last) {
-        // Avoid stripping sole leading '-' into binary op
-        if n == 1 && last == "-" {
-            return base
-        }
+        if n == 1 && last == "-" { return base }
         return base.slice(0, n - 1) + op
     }
     return base + op
 }
 
 pub fn append_const(expr str, cname str, just_eval bool) str {
-    if just_eval || expr == "" || expr == "0" {
-        return cname
-    }
+    if just_eval || expr == "" || expr == "0" { return cname }
     return expr + cname
 }
 
 pub fn append_fn(expr str, fname str, just_eval bool) str {
-    if just_eval || expr == "" || expr == "0" {
-        return fname + "("
-    }
+    if just_eval || expr == "" || expr == "0" { return fname + "(" }
     return expr + fname + "("
 }
 
 pub fn append_postfix(expr str, sym str, just_eval bool, ans_str str) str {
-    if just_eval {
-        return ans_str + sym
-    }
-    if expr == "" {
-        return "0" + sym
-    }
+    if just_eval { return ans_str + sym }
+    if expr == "" { return "0" + sym }
     return expr + sym
 }
 
-/// Negate the current trailing operand cleanly (instead of broken "-(...)").
 pub fn apply_negate(expr str, just_eval bool, ans_str str) str {
     if just_eval {
-        if ans_str == "" || ans_str == "0" {
-            return "0"
-        }
-        if ans_str.slice(0, 1) == "-" {
-            return ans_str.slice(1, ans_str.len())
-        }
+        if ans_str == "" || ans_str == "0" { return "0" }
+        if ans_str.slice(0, 1) == "-" { return ans_str.slice(1, ans_str.len()) }
         return "-" + ans_str
     }
     var n int = expr.len()
-    if n == 0 || expr == "0" {
-        return "-"
-    }
-    if expr == "-" {
-        return ""
-    }
-    // Walk back over trailing number token
+    if n == 0 || expr == "0" { return "-" }
+    if expr == "-" { return "" }
     var i int = n - 1
     while i >= 0 {
         var c str = expr.slice(i, i + 1)
@@ -731,12 +644,11 @@ pub fn apply_negate(expr str, just_eval bool, ans_str str) str {
     }
     var num_start int = i + 1
     if num_start < n {
-        // Check if preceded by a unary '-'
         if num_start > 0 && expr.slice(num_start - 1, num_start) == "-" {
             var is_unary bool = num_start == 1
             if num_start >= 2 {
                 var before str = expr.slice(num_start - 2, num_start - 1)
-                if before == "(" || is_bin_op_ch(before) {
+                if before == "(" || before == "," || is_bin_op_ch(before) {
                     is_unary = true
                 }
             }
@@ -746,8 +658,7 @@ pub fn apply_negate(expr str, just_eval bool, ans_str str) str {
         }
         return expr.slice(0, num_start) + "-" + expr.slice(num_start, n)
     }
-    // If ending with ')', wrap entire expression in -(...)
-    if expr.slice(0, 2) == "-(" && expr.slice(n - 1, n) == ")" {
+    if n >= 3 && expr.slice(0, 2) == "-(" && expr.slice(n - 1, n) == ")" {
         return expr.slice(2, n - 1)
     }
     return "-(" + expr + ")"
@@ -756,18 +667,13 @@ pub fn apply_negate(expr str, just_eval bool, ans_str str) str {
 fn ends_with(s str, suf str) bool {
     var n int = s.len()
     var m int = suf.len()
-    if m > n {
-        return false
-    }
+    if m > n { return false }
     return s.slice(n - m, n) == suf
 }
 
-/// Token-aware backspace: deletes whole function call prefixes ("sin(", "asinh(", " mod ") in one tap.
 pub fn apply_backspace(expr str) str {
     var n int = expr.len()
-    if n == 0 {
-        return ""
-    }
+    if n == 0 { return "" }
     if ends_with(expr, "asinh(") { return expr.slice(0, n - 6) }
     if ends_with(expr, "acosh(") { return expr.slice(0, n - 6) }
     if ends_with(expr, "atanh(") { return expr.slice(0, n - 6) }
@@ -790,25 +696,27 @@ pub fn apply_backspace(expr str) str {
     if ends_with(expr, "log(") { return expr.slice(0, n - 4) }
     if ends_with(expr, "abs(") { return expr.slice(0, n - 4) }
     if ends_with(expr, "exp(") { return expr.slice(0, n - 4) }
+    if ends_with(expr, "nCr(") { return expr.slice(0, n - 4) }
+    if ends_with(expr, "nPr(") { return expr.slice(0, n - 4) }
+    if ends_with(expr, "gcd(") { return expr.slice(0, n - 4) }
+    if ends_with(expr, "lcm(") { return expr.slice(0, n - 4) }
     if ends_with(expr, "ln(") { return expr.slice(0, n - 3) }
     if ends_with(expr, "ans") { return expr.slice(0, n - 3) }
+    if ends_with(expr, "phi") { return expr.slice(0, n - 3) }
     if ends_with(expr, "pi") { return expr.slice(0, n - 2) }
+    if ends_with(expr, "kB") { return expr.slice(0, n - 2) }
+    if ends_with(expr, "NA") { return expr.slice(0, n - 2) }
     return expr.slice(0, n - 1)
 }
 
-/// Clear Entry (CE): removes only the trailing operand segment, preserving the prior expression.
 pub fn apply_clear_entry(expr str) str {
     var n int = expr.len()
-    if n == 0 {
-        return ""
-    }
+    if n == 0 { return "" }
     var i int = n - 1
     while i >= 0 && is_space(expr.slice(i, i + 1)) {
         i = i - 1
     }
-    if i < 0 {
-        return ""
-    }
+    if i < 0 { return "" }
     var c str = expr.slice(i, i + 1)
     if is_digit_ch(c) || c == "." || is_alpha_ch(c) {
         while i >= 0 {
@@ -824,8 +732,6 @@ pub fn apply_clear_entry(expr str) str {
     return expr.slice(0, i)
 }
 
-/// Extract rightmost top-level binary operator + right operand (e.g. "100*1.05" -> "*1.05")
-/// so pressing '=' repeatedly repeats the last operation.
 pub fn extract_repeat_op(expr str) str {
     var closed str = auto_close_parens(expr)
     var n int = closed.len()

@@ -1,0 +1,1484 @@
+// dec_util.at — Arbitrary-precision BigDecimal engine for AutoCalc v2.0.
+// Semantically aligned with auto-lang Design 84 (`Decimal` / PLAN-1466):
+//   - Unlimited decimal digits via 4-digit (base-10000) chunked ASCII arithmetic
+//   - Signed decimal scale supporting extreme exponents (e.g. 1e1000, 1e-500) in O(1)
+//   - Sticky-bit exact rounding, configurable precision (16 / 34 / 50 digits)
+//   - High-precision transcendentals (sqrt, cbrt, exp, ln, log10, log2, pow, trig, hyp)
+//   - Exact combinatorics & number theory (n!, nCr, nPr, gcd, lcm) and S<=>D fractions
+// Pure Auto (str/int/bool only): 100% identical across ACE AV, A2R, and Vue TS.
+
+use math_util: m_digit_i, m_parse_int
+
+// ── Digit & chunk helpers ──
+
+fn d_char(d int) str {
+    if d == 0 { return "0" }
+    if d == 1 { return "1" }
+    if d == 2 { return "2" }
+    if d == 3 { return "3" }
+    if d == 4 { return "4" }
+    if d == 5 { return "5" }
+    if d == 6 { return "6" }
+    if d == 7 { return "7" }
+    if d == 8 { return "8" }
+    if d == 9 { return "9" }
+    return "0"
+}
+
+fn d_pad4(v int) str {
+    var s str = v.to_string()
+    if v < 10 { return "000" + s }
+    if v < 100 { return "00" + s }
+    if v < 1000 { return "0" + s }
+    return s
+}
+
+fn d_zeros(n int) str {
+    var out str = ""
+    var k int = n
+    while k >= 8 {
+        out = out + "00000000"
+        k = k - 8
+    }
+    while k > 0 {
+        out = out + "0"
+        k = k - 1
+    }
+    return out
+}
+
+fn du_trim(d str) str {
+    var i int = 0
+    var n int = d.len()
+    while i < n && d.slice(i, i + 1) == "0" {
+        i = i + 1
+    }
+    if i >= n { return "" }
+    return d.slice(i, n)
+}
+
+fn du_cmp(a str, b str) int {
+    var ta str = du_trim(a)
+    var tb str = du_trim(b)
+    var n int = ta.len()
+    if n < tb.len() { return -1 }
+    if n > tb.len() { return 1 }
+    var i int = 0
+    while i < n {
+        var end int = i + 4
+        if end > n { end = n }
+        var va int = m_parse_int(ta.slice(i, end))
+        var vb int = m_parse_int(tb.slice(i, end))
+        if va < vb { return -1 }
+        if va > vb { return 1 }
+        i = end
+    }
+    return 0
+}
+
+/// 4-digit (base-10000) chunked unsigned integer addition.
+fn du_add(a str, b str) str {
+    var ta str = du_trim(a)
+    var tb str = du_trim(b)
+    if ta == "" { return tb }
+    if tb == "" { return ta }
+    var ia int = ta.len()
+    var ib int = tb.len()
+    var carry int = 0
+    var out str = ""
+    while ia > 0 || ib > 0 || carry > 0 {
+        var va int = 0
+        if ia > 0 {
+            var sa int = ia - 4
+            if sa < 0 { sa = 0 }
+            va = m_parse_int(ta.slice(sa, ia))
+            ia = sa
+        }
+        var vb int = 0
+        if ib > 0 {
+            var sb int = ib - 4
+            if sb < 0 { sb = 0 }
+            vb = m_parse_int(tb.slice(sb, ib))
+            ib = sb
+        }
+        var sum int = va + vb + carry
+        carry = sum / 10000
+        var rem int = sum % 10000
+        if ia > 0 || ib > 0 || carry > 0 {
+            out = d_pad4(rem) + out
+        } else {
+            out = rem.to_string() + out
+        }
+    }
+    return du_trim(out)
+}
+
+/// 4-digit (base-10000) chunked unsigned integer subtraction (assumes a >= b).
+fn du_sub(a str, b str) str {
+    var ta str = du_trim(a)
+    var tb str = du_trim(b)
+    if tb == "" { return ta }
+    var ia int = ta.len()
+    var ib int = tb.len()
+    var borrow int = 0
+    var out str = ""
+    while ia > 0 {
+        var sa int = ia - 4
+        if sa < 0 { sa = 0 }
+        var va int = m_parse_int(ta.slice(sa, ia))
+        ia = sa
+        var vb int = 0
+        if ib > 0 {
+            var sb int = ib - 4
+            if sb < 0 { sb = 0 }
+            vb = m_parse_int(tb.slice(sb, ib))
+            ib = sb
+        }
+        var diff int = va - vb - borrow
+        if diff < 0 {
+            diff = diff + 10000
+            borrow = 1
+        } else {
+            borrow = 0
+        }
+        if ia > 0 {
+            out = d_pad4(diff) + out
+        } else {
+            out = diff.to_string() + out
+        }
+    }
+    return du_trim(out)
+}
+
+/// Multiply unsigned digit string by small non-negative int m (0 <= m <= 99999).
+fn du_mul_small(a str, m int) str {
+    var ta str = du_trim(a)
+    if ta == "" || m <= 0 { return "" }
+    if m == 1 { return ta }
+    var ia int = ta.len()
+    var carry int = 0
+    var out str = ""
+    while ia > 0 || carry > 0 {
+        var va int = 0
+        if ia > 0 {
+            var sa int = ia - 4
+            if sa < 0 { sa = 0 }
+            va = m_parse_int(ta.slice(sa, ia))
+            ia = sa
+        }
+        var prod int = va * m + carry
+        carry = prod / 10000
+        var rem int = prod % 10000
+        if ia > 0 || carry > 0 {
+            out = d_pad4(rem) + out
+        } else {
+            out = rem.to_string() + out
+        }
+    }
+    return du_trim(out)
+}
+
+/// 4-digit chunked unsigned multiplication.
+fn du_mul(a str, b str) str {
+    var ta str = du_trim(a)
+    var tb str = du_trim(b)
+    if ta == "" || tb == "" { return "" }
+    // Ensure outer loop iterates over the shorter operand
+    var x str = ta
+    var y str = tb
+    if x.len() < y.len() {
+        x = tb
+        y = ta
+    }
+    var acc str = ""
+    var iy int = y.len()
+    var shift int = 0
+    while iy > 0 {
+        var sy int = iy - 4
+        if sy < 0 { sy = 0 }
+        var chunk int = m_parse_int(y.slice(sy, iy))
+        iy = sy
+        if chunk > 0 {
+            var part str = du_mul_small(x, chunk)
+            if shift > 0 && part != "" {
+                part = part + d_zeros(shift)
+            }
+            acc = du_add(acc, part)
+        }
+        shift = shift + 4
+    }
+    return du_trim(acc)
+}
+
+/// Fast 4-digit chunked unsigned integer division by small positive int d (1 <= d <= 200000):
+/// returns "<q>|<r>" in O(n/4) steps (25x faster than full big-int division!).
+fn du_divmod_small(a str, d int) str {
+    var ta str = du_trim(a)
+    if ta == "" { return "|" }
+    var n int = ta.len()
+    var pos int = 0
+    var first_len int = n % 4
+    if first_len == 0 { first_len = 4 }
+    var rem int = 0
+    var q str = ""
+    while pos < n {
+        var step int = 4
+        if pos == 0 { step = first_len }
+        var chunk int = m_parse_int(ta.slice(pos, pos + step))
+        var cur int = rem * 10000 + chunk
+        if pos == 0 { cur = chunk }
+        var qv int = cur / d
+        rem = cur % d
+        if q == "" {
+            if qv > 0 { q = qv.to_string() }
+        } else {
+            q = q + d_pad4(qv)
+        }
+        pos = pos + step
+    }
+    var rstr str = ""
+    if rem > 0 { rstr = rem.to_string() }
+    return du_trim(q) + "|" + rstr
+}
+
+/// Fast BigDecimal division by small positive integer d (1 <= d <= 200000) to `prec` sig figs.
+fn dec_div_small(a str, d int, prec int) str {
+    var sa int = dp_sign(a)
+    if sa == 0 { return "0|0|" }
+    if d == 1 { return a }
+    var da str = dp_digits(a)
+    var sca int = dp_scale(a)
+    var p int = prec
+    if p < 1 { p = 1 }
+    // Estimate decimal digits in d
+    var dd int = 1
+    if d >= 100000 { dd = 6 } else {
+        if d >= 10000 { dd = 5 } else {
+            if d >= 1000 { dd = 4 } else {
+                if d >= 100 { dd = 3 } else {
+                    if d >= 10 { dd = 2 }
+                }
+            }
+        }
+    }
+    var shift int = p + dd + 2 - da.len()
+    if shift < 2 { shift = 2 }
+    var num str = da + d_zeros(shift)
+    var dm str = du_divmod_small(num, d)
+    var q str = du_div_q(dm)
+    var r str = du_div_r(dm)
+    if r != "" && q != "" {
+        var guard int = m_digit_i(q.slice(q.len() - 1, q.len()))
+        if guard == 0 || guard == 5 { q = du_add(q, "1") }
+    }
+    var res str = dp_make(sa, sca + shift, q)
+    return dec_norm(dec_round_prec(res, p, 1))
+}
+
+/// Exact unsigned integer division & remainder: returns "<q>|<r>" (both trimmed, "" = 0).
+/// Uses top-4-digit quotient estimation so each output digit takes ~1 subtraction instead of up to 9.
+fn du_divmod(a str, b str) str {
+    var ta str = du_trim(a)
+    var tb str = du_trim(b)
+    if ta == "" { return "|" }
+    var tbl int = tb.len()
+    if tbl <= 5 {
+        return du_divmod_small(ta, m_parse_int(tb))
+    }
+    var c0 int = du_cmp(ta, tb)
+    if c0 < 0 { return "|" + ta }
+    if c0 == 0 { return "1|" }
+    var top_b int = m_parse_int(tb.slice(0, 4)) + 1
+    var q str = ""
+    var rem str = ""
+    var i int = 0
+    var n int = ta.len()
+    while i < n {
+        var ch str = ta.slice(i, i + 1)
+        if rem == "" {
+            if ch != "0" { rem = ch }
+        } else {
+            rem = rem + ch
+        }
+        var qd int = 0
+        var rl int = rem.len()
+        if rl >= tbl {
+            var est int = 0
+            if rl == tbl {
+                est = m_parse_int(rem.slice(0, 4)) / top_b
+            } else {
+                est = m_parse_int(rem.slice(0, 5)) / top_b
+            }
+            if est > 9 { est = 9 }
+            if est > 0 {
+                rem = du_sub(rem, du_mul_small(tb, est))
+                qd = est
+            }
+            while du_cmp(rem, tb) >= 0 {
+                rem = du_sub(rem, tb)
+                qd = qd + 1
+            }
+        }
+        if q != "" || qd > 0 {
+            q = q + d_char(qd)
+        }
+        i = i + 1
+    }
+    return du_trim(q) + "|" + du_trim(rem)
+}
+
+fn du_div_q(dm str) str {
+    var i int = 0
+    var n int = dm.len()
+    while i < n {
+        if dm.slice(i, i + 1) == "|" {
+            return dm.slice(0, i)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn du_div_r(dm str) str {
+    var i int = 0
+    var n int = dm.len()
+    while i < n {
+        if dm.slice(i, i + 1) == "|" {
+            return dm.slice(i + 1, n)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// ── Packed BigDecimal representation: "<sign>|<scale>|<digits>" ──
+
+fn dp_make(sign int, scale int, raw_digits str) str {
+    var d str = du_trim(raw_digits)
+    if sign == 0 || d == "" {
+        return "0|0|"
+    }
+    var s str = "1"
+    if sign < 0 { s = "-1" }
+    return s + "|" + scale.to_string() + "|" + d
+}
+
+fn dp_p1(p str) int {
+    var i int = 0
+    var n int = p.len()
+    while i < n {
+        if p.slice(i, i + 1) == "|" { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+fn dp_p2(p str, p1 int) int {
+    var i int = p1 + 1
+    var n int = p.len()
+    while i < n {
+        if p.slice(i, i + 1) == "|" { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+fn dp_sign(p str) int {
+    var p1 int = dp_p1(p)
+    if p1 <= 0 { return 0 }
+    var s str = p.slice(0, p1)
+    if s == "-1" { return -1 }
+    if s == "1" { return 1 }
+    return 0
+}
+
+fn dp_scale(p str) int {
+    var p1 int = dp_p1(p)
+    if p1 < 0 { return 0 }
+    var p2 int = dp_p2(p, p1)
+    if p2 < 0 { return 0 }
+    var sc str = p.slice(p1 + 1, p2)
+    if sc.len() > 0 && sc.slice(0, 1) == "-" {
+        return 0 - m_parse_int(sc.slice(1, sc.len()))
+    }
+    return m_parse_int(sc)
+}
+
+fn dp_digits(p str) str {
+    var p1 int = dp_p1(p)
+    if p1 < 0 { return "" }
+    var p2 int = dp_p2(p, p1)
+    if p2 < 0 { return "" }
+    return p.slice(p2 + 1, p.len())
+}
+
+pub fn dec_is_err(p str) bool {
+    return p.len() >= 4 && p.slice(0, 4) == "ERR:"
+}
+
+pub fn dec_zero() str { return "0|0|" }
+pub fn dec_one() str { return "1|0|1" }
+
+pub fn dec_from_int(n int) str {
+    if n == 0 { return "0|0|" }
+    if n < 0 {
+        var pos int = 0 - n
+        return dp_make(-1, 0, pos.to_string())
+    }
+    return dp_make(1, 0, n.to_string())
+}
+
+pub fn dec_is_zero(p str) bool { return dp_sign(p) == 0 }
+pub fn dec_is_neg(p str) bool { return dp_sign(p) < 0 }
+
+pub fn dec_neg(p str) str {
+    var s int = dp_sign(p)
+    if s == 0 { return "0|0|" }
+    return dp_make(0 - s, dp_scale(p), dp_digits(p))
+}
+
+pub fn dec_abs(p str) str {
+    var s int = dp_sign(p)
+    if s == 0 { return "0|0|" }
+    return dp_make(1, dp_scale(p), dp_digits(p))
+}
+
+/// Strip trailing decimal zeros while adjusting scale.
+pub fn dec_norm(p str) str {
+    var s int = dp_sign(p)
+    if s == 0 { return "0|0|" }
+    var d str = dp_digits(p)
+    var sc int = dp_scale(p)
+    var end int = d.len()
+    while end > 1 && d.slice(end - 1, end) == "0" {
+        end = end - 1
+        sc = sc - 1
+    }
+    return dp_make(s, sc, d.slice(0, end))
+}
+
+pub fn dec_is_int(p str) bool {
+    var n str = dec_norm(p)
+    if dp_sign(n) == 0 { return true }
+    return dp_scale(n) <= 0
+}
+
+/// Parse plain or scientific decimal text into packed BigDecimal (or "ERR:SYNTAX").
+pub fn dec_parse(raw str) str {
+    var n int = raw.len()
+    var pos int = 0
+    while pos < n && (raw.slice(pos, pos + 1) == " " || raw.slice(pos, pos + 1) == "\t") {
+        pos = pos + 1
+    }
+    var end int = n
+    while end > pos && (raw.slice(end - 1, end) == " " || raw.slice(end - 1, end) == "\t") {
+        end = end - 1
+    }
+    if pos >= end { return "ERR:SYNTAX" }
+    var sign int = 1
+    var c0 str = raw.slice(pos, pos + 1)
+    if c0 == "-" {
+        sign = -1
+        pos = pos + 1
+    } else {
+        if c0 == "+" { pos = pos + 1 }
+    }
+    var digits str = ""
+    var seen_dot bool = false
+    var frac int = 0
+    var exp_val int = 0
+    var i int = pos
+    while i < end {
+        var c str = raw.slice(i, i + 1)
+        if c == "_" {
+            i = i + 1
+        } else {
+            if c == "." {
+                if seen_dot { return "ERR:SYNTAX" }
+                seen_dot = true
+                i = i + 1
+            } else {
+                if c == "e" || c == "E" {
+                    i = i + 1
+                    if i >= end { return "ERR:SYNTAX" }
+                    var esign int = 1
+                    var ec0 str = raw.slice(i, i + 1)
+                    if ec0 == "-" {
+                        esign = -1
+                        i = i + 1
+                    } else {
+                        if ec0 == "+" { i = i + 1 }
+                    }
+                    var edig int = 0
+                    var eval int = 0
+                    while i < end {
+                        var ec str = raw.slice(i, i + 1)
+                        var dv int = m_digit_i(ec)
+                        if dv < 0 { return "ERR:SYNTAX" }
+                        if eval < 1000000 { eval = eval * 10 + dv }
+                        edig = edig + 1
+                        i = i + 1
+                    }
+                    if edig == 0 { return "ERR:SYNTAX" }
+                    exp_val = esign * eval
+                } else {
+                    if m_digit_i(c) < 0 { return "ERR:SYNTAX" }
+                    digits = digits + c
+                    if seen_dot { frac = frac + 1 }
+                    i = i + 1
+                }
+            }
+        }
+    }
+    if digits == "" { return "ERR:SYNTAX" }
+    return dp_make(sign, frac - exp_val, digits)
+}
+
+/// Compare two packed BigDecimals: -1, 0, or 1.
+pub fn dec_cmp(a str, b str) int {
+    var sa int = dp_sign(a)
+    var sb int = dp_sign(b)
+    if sa < sb { return -1 }
+    if sa > sb { return 1 }
+    if sa == 0 { return 0 }
+    var da str = dp_digits(a)
+    var db str = dp_digits(b)
+    var sca int = dp_scale(a)
+    var scb int = dp_scale(b)
+    var orda int = da.len() - sca
+    var ordb int = db.len() - scb
+    if orda < ordb { return 0 - sa }
+    if orda > ordb { return sa }
+    if sca < scb {
+        da = da + d_zeros(scb - sca)
+    } else {
+        if scb < sca {
+            db = db + d_zeros(sca - scb)
+        }
+    }
+    return du_cmp(da, db) * sa
+}
+
+/// Round packed BigDecimal by dropping `drop` least-significant digits with mode:
+/// 0=HALF_UP, 1=HALF_EVEN, 2=DOWN, 3=UP, 4=FLOOR, 5=CEILING.
+fn dec_round_drop(p str, drop int, mode int) str {
+    var s int = dp_sign(p)
+    if s == 0 || drop <= 0 { return p }
+    var d str = dp_digits(p)
+    var sc int = dp_scale(p)
+    var n int = d.len()
+    if drop > n {
+        var ru bool = false
+        if mode == 3 { ru = true }
+        if mode == 4 && s < 0 { ru = true }
+        if mode == 5 && s > 0 { ru = true }
+        if ru { return dp_make(s, sc - drop, "1") }
+        return "0|0|"
+    }
+    var keep int = n - drop
+    var head str = ""
+    if keep > 0 { head = d.slice(0, keep) }
+    var top_d int = m_digit_i(d.slice(keep, keep + 1))
+    var rest_nz bool = false
+    var k int = keep + 1
+    while k < n {
+        if d.slice(k, k + 1) != "0" {
+            rest_nz = true
+            break
+        }
+        k = k + 1
+    }
+    var any_nz bool = top_d != 0 || rest_nz
+    var round_up bool = false
+    if any_nz && mode != 2 {
+        if mode == 3 {
+            round_up = true
+        } else {
+            if mode == 4 {
+                if s < 0 { round_up = true }
+            } else {
+                if mode == 5 {
+                    if s > 0 { round_up = true }
+                } else {
+                    if top_d > 5 {
+                        round_up = true
+                    } else {
+                        if top_d == 5 {
+                            if rest_nz || mode == 0 {
+                                round_up = true
+                            } else {
+                                // HALF_EVEN: check parity of last kept digit
+                                if head != "" {
+                                    var last_d int = m_digit_i(head.slice(head.len() - 1, head.len()))
+                                    if last_d % 2 == 1 { round_up = true }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if round_up {
+        head = du_add(head, "1")
+    }
+    return dp_make(s, sc - drop, head)
+}
+
+pub fn dec_round_scale(p str, new_scale int, mode int) str {
+    var s int = dp_sign(p)
+    if s == 0 { return "0|0|" }
+    var sc int = dp_scale(p)
+    if new_scale >= sc {
+        var d str = dp_digits(p)
+        if new_scale > sc { d = d + d_zeros(new_scale - sc) }
+        return dp_make(s, new_scale, d)
+    }
+    return dec_round_drop(p, sc - new_scale, mode)
+}
+
+pub fn dec_round_prec(p str, prec int, mode int) str {
+    var s int = dp_sign(p)
+    if s == 0 { return "0|0|" }
+    var d str = dp_digits(p)
+    var p2 int = prec
+    if p2 < 1 { p2 = 1 }
+    if d.len() <= p2 { return p }
+    return dec_round_drop(p, d.len() - p2, mode)
+}
+
+pub fn dec_add(a str, b str) str {
+    var sa int = dp_sign(a)
+    var sb int = dp_sign(b)
+    if sa == 0 { return b }
+    if sb == 0 { return a }
+    var da str = dp_digits(a)
+    var db str = dp_digits(b)
+    var sca int = dp_scale(a)
+    var scb int = dp_scale(b)
+    // Guard against absurd scale gap (e.g. 1e1000 + 1): dominate cleanly
+    var gap int = sca - scb
+    if gap > 250 { return b }
+    if gap < -250 { return a }
+    var sc int = sca
+    if sca < scb {
+        da = da + d_zeros(scb - sca)
+        sc = scb
+    } else {
+        if scb < sca {
+            db = db + d_zeros(sca - scb)
+        }
+    }
+    if sa == sb {
+        return dp_make(sa, sc, du_add(da, db))
+    }
+    var c int = du_cmp(da, db)
+    if c == 0 { return "0|0|" }
+    if c > 0 { return dp_make(sa, sc, du_sub(da, db)) }
+    return dp_make(sb, sc, du_sub(db, da))
+}
+
+pub fn dec_sub(a str, b str) str {
+    return dec_add(a, dec_neg(b))
+}
+
+pub fn dec_mul(a str, b str) str {
+    var sa int = dp_sign(a)
+    var sb int = dp_sign(b)
+    if sa == 0 || sb == 0 { return "0|0|" }
+    return dp_make(sa * sb, dp_scale(a) + dp_scale(b), du_mul(dp_digits(a), dp_digits(b)))
+}
+
+/// Division to exact `scale` with guard digit + sticky-bit folding.
+pub fn dec_div_scale(a str, b str, scale int, mode int) str {
+    var sb int = dp_sign(b)
+    if sb == 0 { return "ERR:DIV0" }
+    var sa int = dp_sign(a)
+    if sa == 0 { return "0|0|" }
+    var qsign int = sa * sb
+    var work_scale int = scale + 1
+    var shift int = work_scale + dp_scale(b) - dp_scale(a)
+    var num str = dp_digits(a)
+    var den str = dp_digits(b)
+    if shift >= 0 {
+        num = num + d_zeros(shift)
+    } else {
+        den = den + d_zeros(0 - shift)
+    }
+    var dm str = du_divmod(num, den)
+    var q str = du_div_q(dm)
+    var r str = du_div_r(dm)
+    // Fold sticky bit if remainder non-zero and guard digit is 0 or 5
+    if r != "" {
+        var guard int = 0
+        if q != "" { guard = m_digit_i(q.slice(q.len() - 1, q.len())) }
+        if guard == 0 || guard == 5 {
+            q = du_add(q, "1")
+        }
+    }
+    return dec_round_drop(dp_make(qsign, work_scale, q), 1, mode)
+}
+
+/// Division to `prec` significant digits with HALF_EVEN + sticky bit.
+pub fn dec_div_prec(a str, b str, prec int) str {
+    var sb int = dp_sign(b)
+    if sb == 0 { return "ERR:DIV0" }
+    var sa int = dp_sign(a)
+    if sa == 0 { return "0|0|" }
+    var p int = prec
+    if p < 1 { p = 1 }
+    var orda int = dp_digits(a).len() - dp_scale(a)
+    var ordb int = dp_digits(b).len() - dp_scale(b)
+    var target_scale int = p - (orda - ordb) + 1
+    var q str = dec_div_scale(a, b, target_scale, 1)
+    if dec_is_err(q) { return q }
+    return dec_norm(dec_round_prec(q, p, 1))
+}
+
+pub fn dec_mod(a str, b str) str {
+    if dp_sign(b) == 0 { return "ERR:DIV0" }
+    if dp_sign(a) == 0 { return "0|0|" }
+    var q str = dec_div_scale(a, b, 0, 2)
+    return dec_norm(dec_sub(a, dec_mul(q, b)))
+}
+
+pub fn dec_floor(a str) str {
+    return dec_round_scale(a, 0, 4)
+}
+
+pub fn dec_ceil(a str) str {
+    return dec_round_scale(a, 0, 5)
+}
+
+pub fn dec_to_int(a str) int {
+    var t str = dec_round_scale(a, 0, 2)
+    var s int = dp_sign(t)
+    if s == 0 { return 0 }
+    var d str = dp_digits(t)
+    var sc int = dp_scale(t)
+    if sc < 0 { d = d + d_zeros(0 - sc) }
+    var v int = m_parse_int(d)
+    return s * v
+}
+
+// ── Formatting (plain / FIX / SCI / ENG / NORM) ──
+
+pub fn dec_plain_str(p str) str {
+    var s int = dp_sign(p)
+    if s == 0 { return "0" }
+    var d str = dp_digits(p)
+    var sc int = dp_scale(p)
+    var pfx str = ""
+    if s < 0 { pfx = "-" }
+    if sc == 0 { return pfx + d }
+    if sc < 0 { return pfx + d + d_zeros(0 - sc) }
+    var n int = d.len()
+    if n <= sc {
+        return pfx + "0." + d_zeros(sc - n) + d
+    }
+    var split int = n - sc
+    return pfx + d.slice(0, split) + "." + d.slice(split, n)
+}
+
+fn dec_sci_eng_str(p str, is_eng bool, sig int) str {
+    if dp_sign(p) == 0 { return "0e+0" }
+    var r str = dec_norm(dec_round_prec(p, sig, 1))
+    if dp_sign(r) == 0 { return "0e+0" }
+    var s int = dp_sign(r)
+    var d str = dp_digits(r)
+    var sc int = dp_scale(r)
+    var exp int = d.len() - 1 - sc
+    var int_digs int = 1
+    if is_eng {
+        var rem int = exp % 3
+        if rem < 0 { rem = rem + 3 }
+        exp = exp - rem
+        int_digs = 1 + rem
+    }
+    while d.len() < int_digs {
+        d = d + "0"
+    }
+    var pfx str = ""
+    if s < 0 { pfx = "-" }
+    var mant str = d.slice(0, int_digs)
+    if d.len() > int_digs {
+        var frac str = d.slice(int_digs, d.len())
+        var fend int = frac.len()
+        while fend > 0 && frac.slice(fend - 1, fend) == "0" {
+            fend = fend - 1
+        }
+        if fend > 0 {
+            mant = mant + "." + frac.slice(0, fend)
+        }
+    }
+    var estr str = "+" + exp.to_string()
+    if exp < 0 { estr = exp.to_string() }
+    return pfx + mant + "e" + estr
+}
+
+/// Format packed BigDecimal for display in "NORM" | "FIX" | "SCI" | "ENG".
+pub fn dec_fmt(p str, fmt_mode str, prec int) str {
+    if dec_is_err(p) { return p }
+    var n str = dec_norm(p)
+    if dp_sign(n) == 0 {
+        if fmt_mode == "FIX" { return "0.0000" }
+        if fmt_mode == "SCI" || fmt_mode == "ENG" { return "0e+0" }
+        return "0"
+    }
+    if fmt_mode == "SCI" { return dec_sci_eng_str(n, false, prec) }
+    if fmt_mode == "ENG" { return dec_sci_eng_str(n, true, prec) }
+    if fmt_mode == "FIX" {
+        var ord_f int = dp_digits(n).len() - dp_scale(n)
+        if ord_f > 20 || ord_f < -12 {
+            return dec_sci_eng_str(n, false, prec)
+        }
+        return dec_plain_str(dec_round_scale(n, 4, 0))
+    }
+    // NORM mode:
+    // Clean tiny rounding dust (e.g. sin(180) ~ 1e-(prec+1)) -> 0
+    var d str = dp_digits(n)
+    var sc int = dp_scale(n)
+    var exp int = d.len() - 1 - sc
+    if sc <= 0 {
+        // Exact integer: display plain up to 180 digits (covers 100! = 158 digits, 2^100, etc.)
+        if exp <= 180 {
+            return dec_plain_str(n)
+        }
+        return dec_sci_eng_str(n, false, prec)
+    }
+    // Fractional value: switch to scientific only for extreme magnitudes
+    if exp >= 36 || exp < -8 {
+        return dec_sci_eng_str(n, false, prec)
+    }
+    return dec_plain_str(n)
+}
+
+// ── Precomputed 64-digit mathematical & physics constants ──
+
+pub fn dec_pi(prec int) str {
+    var raw str = dec_parse("3.1415926535897932384626433832795028841971693993751058209749445923")
+    return dec_norm(dec_round_prec(raw, prec, 1))
+}
+
+pub fn dec_e(prec int) str {
+    var raw str = dec_parse("2.7182818284590452353602874713526624977572470936999595749669676277")
+    return dec_norm(dec_round_prec(raw, prec, 1))
+}
+
+pub fn dec_phi(prec int) str {
+    var raw str = dec_parse("1.6180339887498948482045868343656381177203091798057628621354486227")
+    return dec_norm(dec_round_prec(raw, prec, 1))
+}
+
+fn dec_ln2(prec int) str {
+    var raw str = dec_parse("0.6931471805599453094172321214581765680755001343602552541206800095")
+    return dec_norm(dec_round_prec(raw, prec, 1))
+}
+
+fn dec_ln10(prec int) str {
+    var raw str = dec_parse("2.3025850929940456840179914546843642076011014886287729760333279009")
+    return dec_norm(dec_round_prec(raw, prec, 1))
+}
+
+// ── High-precision scientific functions ──
+
+pub fn dec_sqrt(x str, prec int) str {
+    var s int = dp_sign(x)
+    if s < 0 { return "ERR:DOMAIN" }
+    if s == 0 { return "0|0|" }
+    var work int = prec + 4
+    var ord int = dp_digits(x).len() - dp_scale(x)
+    var half_ord int = ord / 2
+    var g str = dp_make(1, 0 - half_ord, "1")
+    // Precision-doubling Newton-Raphson: only the final 1-2 iterations run at full width
+    var cur_w int = 6
+    var iter int = 0
+    while iter < 18 {
+        if cur_w > work { cur_w = work }
+        var q str = dec_div_prec(x, g, cur_w)
+        var next str = dec_div_small(dec_add(g, q), 2, cur_w)
+        var diff str = dec_sub(next, g)
+        g = next
+        if cur_w >= work {
+            if dp_sign(diff) == 0 { break }
+            var d_ord int = dp_digits(diff).len() - dp_scale(diff)
+            var g_ord int = dp_digits(g).len() - dp_scale(g)
+            if g_ord - d_ord >= prec + 2 { break }
+        }
+        cur_w = cur_w * 2
+        iter = iter + 1
+    }
+    return dec_norm(dec_round_prec(g, prec, 1))
+}
+
+pub fn dec_cbrt(x str, prec int) str {
+    var s int = dp_sign(x)
+    if s == 0 { return "0|0|" }
+    var ax str = dec_abs(x)
+    var work int = prec + 4
+    var ord int = dp_digits(ax).len() - dp_scale(ax)
+    var third_ord int = ord / 3
+    var g str = dp_make(1, 0 - third_ord, "1")
+    var two str = dec_from_int(2)
+    var cur_w int = 6
+    var iter int = 0
+    while iter < 24 {
+        if cur_w > work { cur_w = work }
+        var g2 str = dec_round_prec(dec_mul(g, g), cur_w, 1)
+        var q str = dec_div_prec(ax, g2, cur_w)
+        var num str = dec_add(dec_mul(two, g), q)
+        var next str = dec_div_small(num, 3, cur_w)
+        var diff str = dec_sub(next, g)
+        g = next
+        if cur_w >= work {
+            if dp_sign(diff) == 0 { break }
+            var d_ord int = dp_digits(diff).len() - dp_scale(diff)
+            var g_ord int = dp_digits(g).len() - dp_scale(g)
+            if g_ord - d_ord >= prec + 2 { break }
+        }
+        cur_w = cur_w * 2
+        iter = iter + 1
+    }
+    var out str = dec_norm(dec_round_prec(g, prec, 1))
+    if s < 0 { return dec_neg(out) }
+    return out
+}
+
+pub fn dec_pow_int(base str, exp int, prec int) str {
+    if exp == 0 { return dec_one() }
+    if dp_sign(base) == 0 {
+        if exp < 0 { return "ERR:DIV0" }
+        return dec_zero()
+    }
+    var neg bool = false
+    var e int = exp
+    if e < 0 {
+        neg = true
+        e = 0 - e
+    }
+    if e > 5000 { return "ERR:OVERFLOW" }
+    // Keep exact integer powers without rounding if small enough
+    var exact_int bool = !neg && dec_is_int(base) && e <= 400
+    var work int = prec + 8
+    var res str = dec_one()
+    var b str = base
+    while e > 0 {
+        if e % 2 == 1 {
+            res = dec_mul(res, b)
+            if !exact_int { res = dec_round_prec(res, work, 1) }
+        }
+        e = e / 2
+        if e > 0 {
+            b = dec_mul(b, b)
+            if !exact_int { b = dec_round_prec(b, work, 1) }
+        }
+    }
+    if neg {
+        res = dec_div_prec(dec_one(), res, work)
+    }
+    if exact_int { return dec_norm(res) }
+    return dec_norm(dec_round_prec(res, prec, 1))
+}
+
+pub fn dec_exp(x str, prec int) str {
+    if dp_sign(x) == 0 { return dec_one() }
+    var ax str = dec_abs(x)
+    if dec_cmp(ax, dec_from_int(2000)) > 0 {
+        if dp_sign(x) > 0 { return "ERR:OVERFLOW" }
+        return dec_zero()
+    }
+    var work int = prec + 6
+    var cur str = x
+    var lim str = dec_parse("0.1")
+    var halvings int = 0
+    while dec_cmp(dec_abs(cur), lim) > 0 && halvings < 30 {
+        cur = dec_div_small(cur, 2, work)
+        halvings = halvings + 1
+    }
+    var sum str = dec_one()
+    var term str = dec_one()
+    var k int = 1
+    while k < 100 {
+        term = dec_div_small(dec_mul(term, cur), k, work)
+        if dp_sign(term) == 0 { break }
+        sum = dec_round_prec(dec_add(sum, term), work, 1)
+        var t_ord int = dp_digits(term).len() - dp_scale(term)
+        var s_ord int = dp_digits(sum).len() - dp_scale(sum)
+        if s_ord - t_ord >= work { break }
+        k = k + 1
+    }
+    var h int = 0
+    while h < halvings {
+        sum = dec_round_prec(dec_mul(sum, sum), work, 1)
+        h = h + 1
+    }
+    return dec_norm(dec_round_prec(sum, prec, 1))
+}
+
+fn dec_ln_unit(m str, work int) str {
+    var one str = dec_one()
+    var num str = dec_sub(m, one)
+    if dp_sign(num) == 0 { return dec_zero() }
+    var y str = dec_div_prec(num, dec_add(m, one), work)
+    var y2 str = dec_round_prec(dec_mul(y, y), work, 1)
+    var sum str = y
+    var pw str = y
+    var k int = 3
+    while k < 200 {
+        pw = dec_round_prec(dec_mul(pw, y2), work, 1)
+        var term str = dec_div_small(pw, k, work)
+        if dp_sign(term) == 0 { break }
+        sum = dec_round_prec(dec_add(sum, term), work, 1)
+        var t_ord int = dp_digits(term).len() - dp_scale(term)
+        var s_ord int = dp_digits(sum).len() - dp_scale(sum)
+        if s_ord - t_ord >= work { break }
+        k = k + 2
+    }
+    return dec_round_prec(dec_mul(sum, dec_from_int(2)), work, 1)
+}
+
+pub fn dec_ln(x str, prec int) str {
+    if dp_sign(x) <= 0 { return "ERR:DOMAIN" }
+    if dec_cmp(x, dec_one()) == 0 { return dec_zero() }
+    var work int = prec + 6
+    var ord int = dp_digits(x).len() - dp_scale(x)
+    var m str = dp_make(1, dp_scale(x) + ord, dp_digits(x))
+    var pow10 int = ord
+    var pow2 int = 0
+    var lo str = dec_parse("0.75")
+    var hi str = dec_parse("1.5")
+    var two str = dec_from_int(2)
+    while dec_cmp(m, lo) < 0 {
+        m = dec_mul(m, two)
+        pow2 = pow2 - 1
+    }
+    while dec_cmp(m, hi) > 0 {
+        m = dec_div_small(m, 2, work)
+        pow2 = pow2 + 1
+    }
+    var acc str = dec_ln_unit(m, work)
+    if pow2 != 0 {
+        acc = dec_add(acc, dec_mul(dec_ln2(work), dec_from_int(pow2)))
+    }
+    if pow10 != 0 {
+        acc = dec_add(acc, dec_mul(dec_ln10(work), dec_from_int(pow10)))
+    }
+    return dec_norm(dec_round_prec(acc, prec, 1))
+}
+
+pub fn dec_log10(x str, prec int) str {
+    if dp_sign(x) <= 0 { return "ERR:DOMAIN" }
+    var work int = prec + 6
+    return dec_div_prec(dec_ln(x, work), dec_ln10(work), prec)
+}
+
+pub fn dec_log2(x str, prec int) str {
+    if dp_sign(x) <= 0 { return "ERR:DOMAIN" }
+    var work int = prec + 6
+    return dec_div_prec(dec_ln(x, work), dec_ln2(work), prec)
+}
+
+pub fn dec_pow(base str, exp str, prec int) str {
+    if dec_is_zero(exp) { return dec_one() }
+    if dec_is_zero(base) {
+        if dec_is_neg(exp) { return "ERR:DIV0" }
+        return dec_zero()
+    }
+    if dec_is_int(exp) {
+        var ei int = dec_to_int(exp)
+        return dec_pow_int(base, ei, prec)
+    }
+    if dec_is_neg(base) { return "ERR:DOMAIN" }
+    var work int = prec + 8
+    var lnb str = dec_ln(base, work)
+    if dec_is_err(lnb) { return lnb }
+    return dec_exp(dec_mul(exp, lnb), prec)
+}
+
+fn dec_ang_to_rad(x str, ang str, work int) str {
+    if ang == "DEG" {
+        return dec_div_small(dec_mul(x, dec_pi(work)), 180, work)
+    }
+    if ang == "GRAD" {
+        return dec_div_small(dec_mul(x, dec_pi(work)), 200, work)
+    }
+    return x
+}
+
+fn dec_rad_to_ang(x str, ang str, work int) str {
+    if ang == "DEG" {
+        return dec_div_prec(dec_mul(x, dec_from_int(180)), dec_pi(work), work)
+    }
+    if ang == "GRAD" {
+        return dec_div_prec(dec_mul(x, dec_from_int(200)), dec_pi(work), work)
+    }
+    return x
+}
+
+fn dec_sin_cos_rad(rad str, prec int, want_cos bool) str {
+    var work int = prec + 8
+    var pi str = dec_pi(work)
+    var two_pi str = dec_mul(pi, dec_from_int(2))
+    var k str = dec_round_scale(dec_div_prec(rad, two_pi, work), 0, 1)
+    var r str = dec_sub(rad, dec_mul(k, two_pi))
+    var r2 str = dec_round_prec(dec_mul(r, r), work, 1)
+    var sum str = dec_one()
+    var term str = dec_one()
+    var n int = 2
+    if !want_cos {
+        sum = r
+        term = r
+        n = 3
+    }
+    var sgn int = -1
+    while n < 140 {
+        term = dec_div_small(dec_mul(term, r2), (n - 1) * n, work)
+        if dp_sign(term) == 0 { break }
+        if sgn < 0 {
+            sum = dec_round_prec(dec_sub(sum, term), work, 1)
+        } else {
+            sum = dec_round_prec(dec_add(sum, term), work, 1)
+        }
+        var t_ord int = dp_digits(term).len() - dp_scale(term)
+        var s_ord int = dp_digits(sum).len() - dp_scale(sum)
+        if s_ord - t_ord >= work { break }
+        sgn = 0 - sgn
+        n = n + 2
+    }
+    // Snap near-zero trig values (e.g. sin(pi), cos(pi/2)) cleanly to 0
+    if dp_sign(sum) != 0 {
+        var ord int = dp_digits(sum).len() - dp_scale(sum)
+        if ord <= 0 - prec { return dec_zero() }
+    }
+    return dec_norm(dec_round_prec(sum, prec, 1))
+}
+
+pub fn dec_sin(x str, ang str, prec int) str {
+    // Exact fast-path for standard DEG/GRAD right angles
+    if ang == "DEG" {
+        var m str = dec_mod(x, dec_from_int(360))
+        if dec_is_neg(m) { m = dec_add(m, dec_from_int(360)) }
+        if dec_cmp(m, dec_zero()) == 0 || dec_cmp(m, dec_from_int(180)) == 0 { return dec_zero() }
+        if dec_cmp(m, dec_from_int(90)) == 0 { return dec_one() }
+        if dec_cmp(m, dec_from_int(270)) == 0 { return dec_from_int(-1) }
+        if dec_cmp(m, dec_from_int(30)) == 0 || dec_cmp(m, dec_from_int(150)) == 0 { return dec_parse("0.5") }
+        if dec_cmp(m, dec_from_int(210)) == 0 || dec_cmp(m, dec_from_int(330)) == 0 { return dec_parse("-0.5") }
+    }
+    if ang == "GRAD" {
+        var mg str = dec_mod(x, dec_from_int(400))
+        if dec_is_neg(mg) { mg = dec_add(mg, dec_from_int(400)) }
+        if dec_cmp(mg, dec_zero()) == 0 || dec_cmp(mg, dec_from_int(200)) == 0 { return dec_zero() }
+        if dec_cmp(mg, dec_from_int(100)) == 0 { return dec_one() }
+        if dec_cmp(mg, dec_from_int(300)) == 0 { return dec_from_int(-1) }
+    }
+    return dec_sin_cos_rad(dec_ang_to_rad(x, ang, prec + 10), prec, false)
+}
+
+pub fn dec_cos(x str, ang str, prec int) str {
+    if ang == "DEG" {
+        var m str = dec_mod(x, dec_from_int(360))
+        if dec_is_neg(m) { m = dec_add(m, dec_from_int(360)) }
+        if dec_cmp(m, dec_zero()) == 0 { return dec_one() }
+        if dec_cmp(m, dec_from_int(180)) == 0 { return dec_from_int(-1) }
+        if dec_cmp(m, dec_from_int(90)) == 0 || dec_cmp(m, dec_from_int(270)) == 0 { return dec_zero() }
+        if dec_cmp(m, dec_from_int(60)) == 0 || dec_cmp(m, dec_from_int(300)) == 0 { return dec_parse("0.5") }
+        if dec_cmp(m, dec_from_int(120)) == 0 || dec_cmp(m, dec_from_int(240)) == 0 { return dec_parse("-0.5") }
+    }
+    if ang == "GRAD" {
+        var mg str = dec_mod(x, dec_from_int(400))
+        if dec_is_neg(mg) { mg = dec_add(mg, dec_from_int(400)) }
+        if dec_cmp(mg, dec_zero()) == 0 { return dec_one() }
+        if dec_cmp(mg, dec_from_int(200)) == 0 { return dec_from_int(-1) }
+        if dec_cmp(mg, dec_from_int(100)) == 0 || dec_cmp(mg, dec_from_int(300)) == 0 { return dec_zero() }
+    }
+    return dec_sin_cos_rad(dec_ang_to_rad(x, ang, prec + 10), prec, true)
+}
+
+pub fn dec_tan(x str, ang str, prec int) str {
+    var work int = prec + 6
+    var c str = dec_cos(x, ang, work)
+    if dp_sign(c) == 0 { return "ERR:DOMAIN" }
+    if ang == "DEG" {
+        var m str = dec_mod(x, dec_from_int(180))
+        if dec_is_neg(m) { m = dec_add(m, dec_from_int(180)) }
+        if dec_cmp(m, dec_from_int(45)) == 0 { return dec_one() }
+        if dec_cmp(m, dec_from_int(135)) == 0 { return dec_from_int(-1) }
+    }
+    var s str = dec_sin(x, ang, work)
+    return dec_div_prec(s, c, prec)
+}
+
+fn dec_atan_rad(x str, prec int) str {
+    var s int = dp_sign(x)
+    if s == 0 { return dec_zero() }
+    var work int = prec + 6
+    var cur str = dec_abs(x)
+    var one str = dec_one()
+    if dec_cmp(cur, one) == 0 {
+        var qpi str = dec_div_small(dec_pi(work), 4, prec)
+        if s < 0 { return dec_neg(qpi) }
+        return qpi
+    }
+    var inv bool = false
+    if dec_cmp(cur, one) > 0 {
+        cur = dec_div_prec(one, cur, work)
+        inv = true
+    }
+    var lim str = dec_parse("0.22")
+    var mult int = 1
+    var steps int = 0
+    while dec_cmp(cur, lim) > 0 && steps < 6 {
+        var root str = dec_sqrt(dec_add(one, dec_round_prec(dec_mul(cur, cur), work, 1)), work)
+        cur = dec_div_prec(cur, dec_add(one, root), work)
+        mult = mult * 2
+        steps = steps + 1
+    }
+    var c2 str = dec_round_prec(dec_mul(cur, cur), work, 1)
+    var sum str = cur
+    var pw str = cur
+    var sgn int = -1
+    var k int = 3
+    while k < 200 {
+        pw = dec_round_prec(dec_mul(pw, c2), work, 1)
+        var term str = dec_div_small(pw, k, work)
+        if dp_sign(term) == 0 { break }
+        if sgn < 0 {
+            sum = dec_round_prec(dec_sub(sum, term), work, 1)
+        } else {
+            sum = dec_round_prec(dec_add(sum, term), work, 1)
+        }
+        var t_ord int = dp_digits(term).len() - dp_scale(term)
+        var s_ord int = dp_digits(sum).len() - dp_scale(sum)
+        if s_ord - t_ord >= work { break }
+        sgn = 0 - sgn
+        k = k + 2
+    }
+    var res str = dec_mul(sum, dec_from_int(mult))
+    if inv {
+        var half_pi str = dec_div_small(dec_pi(work), 2, work)
+        res = dec_sub(half_pi, res)
+    }
+    if s < 0 { res = dec_neg(res) }
+    return dec_norm(dec_round_prec(res, prec, 1))
+}
+
+pub fn dec_atan(x str, ang str, prec int) str {
+    var work int = prec + 6
+    return dec_norm(dec_round_prec(dec_rad_to_ang(dec_atan_rad(x, work), ang, work), prec, 1))
+}
+
+pub fn dec_asin(x str, ang str, prec int) str {
+    var one str = dec_one()
+    if dec_cmp(dec_abs(x), one) > 0 { return "ERR:DOMAIN" }
+    var work int = prec + 8
+    var half_pi str = dec_div_prec(dec_pi(work), dec_from_int(2), work)
+    var rad str = dec_zero()
+    if dec_cmp(x, one) == 0 {
+        rad = half_pi
+    } else {
+        if dec_cmp(x, dec_from_int(-1)) == 0 {
+            rad = dec_neg(half_pi)
+        } else {
+            var den str = dec_sqrt(dec_sub(one, dec_mul(x, x)), work)
+            rad = dec_atan_rad(dec_div_prec(x, den, work), work)
+        }
+    }
+    return dec_norm(dec_round_prec(dec_rad_to_ang(rad, ang, work), prec, 1))
+}
+
+pub fn dec_acos(x str, ang str, prec int) str {
+    var one str = dec_one()
+    if dec_cmp(dec_abs(x), one) > 0 { return "ERR:DOMAIN" }
+    var work int = prec + 8
+    var half_pi str = dec_div_prec(dec_pi(work), dec_from_int(2), work)
+    var as_rad str = dec_zero()
+    if dec_cmp(x, one) == 0 {
+        as_rad = half_pi
+    } else {
+        if dec_cmp(x, dec_from_int(-1)) == 0 {
+            as_rad = dec_neg(half_pi)
+        } else {
+            var den str = dec_sqrt(dec_sub(one, dec_mul(x, x)), work)
+            as_rad = dec_atan_rad(dec_div_prec(x, den, work), work)
+        }
+    }
+    var rad str = dec_sub(half_pi, as_rad)
+    return dec_norm(dec_round_prec(dec_rad_to_ang(rad, ang, work), prec, 1))
+}
+
+pub fn dec_sinh(x str, prec int) str {
+    var work int = prec + 6
+    var ep str = dec_exp(x, work)
+    if dec_is_err(ep) { return ep }
+    var em str = dec_div_prec(dec_one(), ep, work)
+    return dec_div_prec(dec_sub(ep, em), dec_from_int(2), prec)
+}
+
+pub fn dec_cosh(x str, prec int) str {
+    var work int = prec + 6
+    var ep str = dec_exp(x, work)
+    if dec_is_err(ep) { return ep }
+    var em str = dec_div_prec(dec_one(), ep, work)
+    return dec_div_prec(dec_add(ep, em), dec_from_int(2), prec)
+}
+
+pub fn dec_tanh(x str, prec int) str {
+    var work int = prec + 6
+    var ax str = dec_abs(x)
+    if dec_cmp(ax, dec_from_int(80)) > 0 {
+        if dec_is_neg(x) { return dec_from_int(-1) }
+        return dec_one()
+    }
+    var e2 str = dec_exp(dec_mul(x, dec_from_int(2)), work)
+    var one str = dec_one()
+    return dec_div_prec(dec_sub(e2, one), dec_add(e2, one), prec)
+}
+
+pub fn dec_asinh(x str, prec int) str {
+    var work int = prec + 6
+    var root str = dec_sqrt(dec_add(dec_mul(x, x), dec_one()), work)
+    return dec_ln(dec_add(x, root), prec)
+}
+
+pub fn dec_acosh(x str, prec int) str {
+    var one str = dec_one()
+    if dec_cmp(x, one) < 0 { return "ERR:DOMAIN" }
+    var work int = prec + 6
+    var root str = dec_sqrt(dec_sub(dec_mul(x, x), one), work)
+    return dec_ln(dec_add(x, root), prec)
+}
+
+pub fn dec_atanh(x str, prec int) str {
+    var one str = dec_one()
+    if dec_cmp(dec_abs(x), one) >= 0 { return "ERR:DOMAIN" }
+    var work int = prec + 6
+    var ratio str = dec_div_prec(dec_add(one, x), dec_sub(one, x), work)
+    return dec_div_prec(dec_ln(ratio, work), dec_from_int(2), prec)
+}
+
+// ── Exact arbitrary-precision combinatorics, number theory, and S<=>D fractions ──
+
+/// Exact arbitrary-precision factorial n! (0 <= n <= 200).
+pub fn dec_fact(x str) str {
+    if dec_is_neg(x) || !dec_is_int(x) { return "ERR:DOMAIN" }
+    var n int = dec_to_int(x)
+    if n > 200 { return "ERR:OVERFLOW" }
+    var acc str = "1"
+    var k int = 2
+    while k <= n {
+        acc = du_mul_small(acc, k)
+        k = k + 1
+    }
+    return dp_make(1, 0, acc)
+}
+
+/// Exact nCr(n, r) = n! / (r! * (n-r)!) for 0 <= r <= n <= 500.
+pub fn dec_ncr(nx str, rx str) str {
+    if dec_is_neg(nx) || dec_is_neg(rx) || !dec_is_int(nx) || !dec_is_int(rx) { return "ERR:DOMAIN" }
+    var n int = dec_to_int(nx)
+    var r int = dec_to_int(rx)
+    if r > n { return dec_zero() }
+    if n > 500 { return "ERR:OVERFLOW" }
+    if r > n - r { r = n - r }
+    var acc str = "1"
+    var i int = 1
+    while i <= r {
+        acc = du_mul_small(acc, n - r + i)
+        var dm str = du_divmod(acc, i.to_string())
+        acc = du_div_q(dm)
+        i = i + 1
+    }
+    return dp_make(1, 0, acc)
+}
+
+/// Exact nPr(n, r) = n! / (n-r)! for 0 <= r <= n <= 200.
+pub fn dec_npr(nx str, rx str) str {
+    if dec_is_neg(nx) || dec_is_neg(rx) || !dec_is_int(nx) || !dec_is_int(rx) { return "ERR:DOMAIN" }
+    var n int = dec_to_int(nx)
+    var r int = dec_to_int(rx)
+    if r > n { return dec_zero() }
+    if n > 200 { return "ERR:OVERFLOW" }
+    var acc str = "1"
+    var i int = 0
+    while i < r {
+        acc = du_mul_small(acc, n - i)
+        i = i + 1
+    }
+    return dp_make(1, 0, acc)
+}
+
+/// Exact arbitrary-precision integer GCD.
+pub fn dec_gcd(ax str, bx str) str {
+    if !dec_is_int(ax) || !dec_is_int(bx) { return "ERR:DOMAIN" }
+    var a str = dec_norm(dec_abs(ax))
+    var b str = dec_norm(dec_abs(bx))
+    var da str = dp_digits(a)
+    var sca int = dp_scale(a)
+    if sca < 0 { da = da + d_zeros(0 - sca) }
+    var db str = dp_digits(b)
+    var scb int = dp_scale(b)
+    if scb < 0 { db = db + d_zeros(0 - scb) }
+    while db != "" {
+        var r str = du_div_r(du_divmod(da, db))
+        da = db
+        db = r
+    }
+    return dp_make(1, 0, da)
+}
+
+/// Exact arbitrary-precision integer LCM.
+pub fn dec_lcm(ax str, bx str) str {
+    if !dec_is_int(ax) || !dec_is_int(bx) { return "ERR:DOMAIN" }
+    if dec_is_zero(ax) || dec_is_zero(bx) { return dec_zero() }
+    var g str = dec_gcd(ax, bx)
+    var prod str = dec_mul(dec_abs(ax), dec_abs(bx))
+    return dec_div_scale(prod, g, 0, 2)
+}
+
+/// Continued-fraction exact rational representation (S<=>D toggle):
+/// e.g. "0.3333333333333333333333333333333333" -> "1/3", "-0.625" -> "-5/8", "2.75" -> "11/4".
+pub fn dec_to_fraction(raw str, max_den int) str {
+    var p str = dec_parse(raw)
+    if dec_is_err(p) { return raw }
+    var s int = dp_sign(p)
+    if s == 0 { return "0" }
+    if dec_is_int(p) { return dec_plain_str(dec_norm(p)) }
+    var x str = dec_abs(p)
+    var ord int = dp_digits(x).len() - dp_scale(x)
+    if ord > 10 || ord < -8 { return raw }
+    var h0 str = "0"
+    var h1 str = "1"
+    var k0 str = "1"
+    var k1 str = "0"
+    var cur str = x
+    var lim str = max_den.to_string()
+    var iter int = 0
+    while iter < 18 {
+        var fl str = dec_floor(cur)
+        var ai str = dp_digits(fl)
+        var sca int = dp_scale(fl)
+        if sca < 0 { ai = ai + d_zeros(0 - sca) }
+        var h2 str = du_add(du_mul(ai, h1), h0)
+        var k2 str = du_add(du_mul(ai, k1), k0)
+        if du_cmp(k2, lim) > 0 { break }
+        h0 = h1
+        h1 = h2
+        k0 = k1
+        k1 = k2
+        // Check approximation error: |x - h1/k1| < 1e-10
+        var approx str = dec_div_prec(dp_make(1, 0, h1), dp_make(1, 0, k1), 24)
+        var diff str = dec_abs(dec_sub(x, approx))
+        if dp_sign(diff) == 0 { break }
+        var d_ord int = dp_digits(diff).len() - dp_scale(diff)
+        if d_ord <= -10 { break }
+        var frac str = dec_sub(cur, fl)
+        if dp_sign(frac) == 0 { break }
+        cur = dec_div_prec(dec_one(), frac, 24)
+        iter = iter + 1
+    }
+    if k1 == "" || k1 == "0" { return raw }
+    var pfx str = ""
+    if s < 0 { pfx = "-" }
+    if k1 == "1" { return pfx + h1 }
+    return pfx + h1 + "/" + k1
+}

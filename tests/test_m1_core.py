@@ -113,7 +113,7 @@ CASES = [
     ("err_asin_2", "asin(2)", "DEG", "0", "NORM", "ERR:DOMAIN"),
     ("err_fact_neg", "(-1)!", "DEG", "0", "NORM", "ERR:DOMAIN"),
     ("err_fact_frac", "2.5!", "DEG", "0", "NORM", "ERR:DOMAIN"),
-    ("err_fact_ovf", "40!", "DEG", "0", "NORM", "ERR:OVERFLOW"),
+    ("err_fact_ovf", "201!", "DEG", "0", "NORM", "ERR:OVERFLOW"),
     ("err_neg_frac_pow", "(-2)^0.5", "DEG", "0", "NORM", "ERR:DOMAIN"),
     ("err_syntax_op", "2+*3", "DEG", "0", "NORM", "ERR:SYNTAX"),
     ("err_syntax_empty_paren", "()", "DEG", "0", "NORM", "ERR:SYNTAX"),
@@ -129,16 +129,22 @@ class TestM1CoreEngine(unittest.TestCase):
             (p / "pac.at").write_text('name: "m1_core_test"\nversion: "0.1.0"\nscene: "ui"\n')
             front = p / "src" / "front"
             front.mkdir(parents=True)
-            for name in ("math_util.at", "format_util.at", "expr_util.at"):
+            for name in ("math_util.at", "dec_util.at", "format_util.at", "expr_util.at"):
                 shutil.copy2(SRC_FRONT / name, front / name)
 
-            checks = []
+            mid = len(CASES) // 2
+            checks1 = []
+            checks2 = []
             for idx, (cname, expr, ang, ans, fmt, exp) in enumerate(CASES):
                 esc_expr = expr.replace("\\", "\\\\").replace('"', '\\"')
-                checks.append(
+                line = (
                     f'    var r{idx} str = eval_expr_full("{esc_expr}", "{ang}", "{ans}", "{fmt}")\n'
                     f'    if r{idx} != "{exp}" {{ fails = fails + "{cname}:got=" + r{idx} + ",exp={exp}; " }}'
                 )
+                if idx < mid:
+                    checks1.append(line)
+                else:
+                    checks2.append(line)
 
             # Also verify grouping, editing helpers, live preview, repeat-op extraction
             extra = '''
@@ -180,21 +186,27 @@ class TestM1CoreEngine(unittest.TestCase):
             app_src = (
                 "use expr_util: eval_expr_full, preview_expr, append_digit, append_dot, append_op, apply_negate, apply_backspace, apply_clear_entry, extract_repeat_op\n"
                 "use format_util: fmt_grouped, sanitize_expr_text\n\n"
-                "fn run_suite() str {\n"
+                "fn run_part1() str {\n"
                 '    var fails str = ""\n'
-                + "\n".join(checks)
+                + "\n".join(checks1)
+                + "\n    return fails\n}\n\n"
+                "fn run_part2() str {\n"
+                '    var fails str = ""\n'
+                + "\n".join(checks2)
                 + "\n"
                 + extra
-                + '    if fails == "" { return "ALL_PASS" }\n'
-                "    return fails\n"
-                "}\n\n"
+                + "    return fails\n}\n\n"
                 "widget App {\n"
-                "    msg { Run }\n"
+                "    msg { Run1, Run2 }\n"
                 '    model { var out str = "" }\n'
-                '    view { col { button "Run" { onclick: .Run } text .out } }\n'
+                '    view { col { button "Run1" { onclick: .Run1 } button "Run2" { onclick: .Run2 } text .out } }\n'
                 "    on {\n"
-                "        .Run -> {\n"
-                "            .out = run_suite()\n"
+                "        .Run1 -> {\n"
+                "            .out = run_part1()\n"
+                "        }\n"
+                "        .Run2 -> {\n"
+                "            var f2 str = run_part2()\n"
+                '            if .out == "" && f2 == "" { .out = "ALL_PASS" } else { .out = .out + f2 }\n'
                 "        }\n"
                 "    }\n"
                 "}\n"
@@ -208,7 +220,7 @@ class TestM1CoreEngine(unittest.TestCase):
             env["AUTO_UI_MIN_FRAMES"] = "1"
             env["AUTO_UI_TICK_INTERVAL_MS"] = "5"
             env["AUTO_UI_EVIDENCE_PATH"] = str(ev)
-            env["AUTO_UI_SCRIPT"] = "1:click:0:0"
+            env["AUTO_UI_SCRIPT"] = "1:click:0:0,2:click:0:1"
 
             r = subprocess.run(
                 [str(tool), "--internal-vm-exec-ace", str(front / "app.at")],

@@ -4,6 +4,9 @@
 //
 // Packed representation: "w3:w2:w1:w0" (w0=bits 0..15, w1=16..31, w2=32..47, w3=48..63).
 
+use math_util: m_parse_num
+use format_util: fmt_num_clean
+
 // ── Packing & Limb Extraction ──
 
 fn parse_u16(s str) int {
@@ -967,4 +970,216 @@ pub fn p64_eval_is_ok(r str) bool {
 pub fn p64_eval_val(r str) str {
     if r.len() >= 3 { return r.slice(3, r.len()) }
     return p64_zero()
+}
+
+// ── v2.0 Programmer Extensions: Endian Byte Array & IEEE-754 Float32 Bit Inspector ──
+
+fn p_hex_ch(d int) str {
+    if d == 0 { return "0" }
+    if d == 1 { return "1" }
+    if d == 2 { return "2" }
+    if d == 3 { return "3" }
+    if d == 4 { return "4" }
+    if d == 5 { return "5" }
+    if d == 6 { return "6" }
+    if d == 7 { return "7" }
+    if d == 8 { return "8" }
+    if d == 9 { return "9" }
+    if d == 10 { return "A" }
+    if d == 11 { return "B" }
+    if d == 12 { return "C" }
+    if d == 13 { return "D" }
+    if d == 14 { return "E" }
+    return "F"
+}
+
+fn p_hex_byte(b int) str {
+    var v int = b % 256
+    if v < 0 { v = v + 256 }
+    return "0x" + p_hex_ch(v / 16) + p_hex_ch(v % 16)
+}
+
+fn p_hex_n(v int, digits int) str {
+    var cur int = v
+    var out str = ""
+    var k int = 0
+    while k < digits {
+        out = p_hex_ch(cur % 16) + out
+        cur = cur / 16
+        k = k + 1
+    }
+    return out
+}
+
+/// Render byte array representation for active word width in Little-Endian or Big-Endian order.
+/// Example (0x12345678 DWORD LE): "{0x78, 0x56, 0x34, 0x12}".
+pub fn p64_endian_copy(v str, bits int, big_endian bool) str {
+    var m str = p64_mask(v, bits)
+    var w0 int = p64_w(m, 0)
+    var w1 int = p64_w(m, 1)
+    var w2 int = p64_w(m, 2)
+    var w3 int = p64_w(m, 3)
+    var nbytes int = bits / 8
+    var out str = "{"
+    var idx int = 0
+    while idx < nbytes {
+        var bpos int = idx
+        if big_endian { bpos = nbytes - 1 - idx }
+        var bv int = 0
+        if bpos == 0 { bv = w0 % 256 }
+        if bpos == 1 { bv = w0 / 256 }
+        if bpos == 2 { bv = w1 % 256 }
+        if bpos == 3 { bv = w1 / 256 }
+        if bpos == 4 { bv = w2 % 256 }
+        if bpos == 5 { bv = w2 / 256 }
+        if bpos == 6 { bv = w3 % 256 }
+        if bpos == 7 { bv = w3 / 256 }
+        if idx > 0 { out = out + ", " }
+        out = out + p_hex_byte(bv)
+        idx = idx + 1
+    }
+    return out + "}"
+}
+
+pub fn p64_endian_bar(v str, bits int, big_endian bool) str {
+    var pfx str = "LE: "
+    if big_endian { pfx = "BE: " }
+    return pfx + p64_endian_copy(v, bits, big_endian)
+}
+
+/// Interpret the low 32 bits (w1:w0) as an IEEE-754 single-precision float (binary32).
+/// Example: 0x3F800000 -> "F32: s=0 e=127(+0) m=0x000000 => 1"
+/// Example: 0xC0200000 -> "F32: s=1 e=128(+1) m=0x200000 => -2.5"
+pub fn p64_ieee_f32_decode(v str) str {
+    var w0 int = p64_w(v, 0)
+    var w1 int = p64_w(v, 1)
+    var sign int = (w1 / 32768) % 2
+    var exp int = (w1 / 128) % 256
+    var frac_hi int = w1 % 128
+    var frac_hex str = "0x" + p_hex_n(frac_hi, 2) + p_hex_n(w0, 4)
+    var pfx str = "F32: s=" + sign.to_string() + " e=" + exp.to_string()
+    if exp == 255 {
+        if frac_hi == 0 && w0 == 0 {
+            if sign == 1 { return pfx + " m=" + frac_hex + " => -Inf" }
+            return pfx + " m=" + frac_hex + " => +Inf"
+        }
+        return pfx + " m=" + frac_hex + " => NaN"
+    }
+    if exp == 0 && frac_hi == 0 && w0 == 0 {
+        if sign == 1 { return pfx + " m=" + frac_hex + " => -0" }
+        return pfx + " m=" + frac_hex + " => 0"
+    }
+    var unbiased int = exp - 127
+    if exp == 0 { unbiased = -126 }
+    var ustr str = "+" + unbiased.to_string()
+    if unbiased < 0 { ustr = unbiased.to_string() }
+    // Reconstruct exact float value from sign, unbiased exponent, and 23-bit mantissa
+    var mant float = 0.0
+    if exp != 0 { mant = 1.0 }
+    var bit_val float = 0.5
+    // Top 7 bits in frac_hi (bits 6..0)
+    var bit int = 6
+    while bit >= 0 {
+        var p2 int = 1
+        var k int = 0
+        while k < bit {
+            p2 = p2 * 2
+            k = k + 1
+        }
+        if (frac_hi / p2) % 2 == 1 { mant = mant + bit_val }
+        bit_val = bit_val * 0.5
+        bit = bit - 1
+    }
+    // Lower 16 bits in w0 (bits 15..0)
+    var b0 int = 15
+    while b0 >= 0 {
+        var p2b int = 1
+        var kb int = 0
+        while kb < b0 {
+            p2b = p2b * 2
+            kb = kb + 1
+        }
+        if (w0 / p2b) % 2 == 1 { mant = mant + bit_val }
+        bit_val = bit_val * 0.5
+        b0 = b0 - 1
+    }
+    var scale float = 1.0
+    var eabs int = unbiased
+    if eabs < 0 { eabs = 0 - eabs }
+    var ei int = 0
+    while ei < eabs && ei < 128 {
+        if unbiased >= 0 {
+            scale = scale * 2.0
+        } else {
+            scale = scale * 0.5
+        }
+        ei = ei + 1
+    }
+    var fval float = mant * scale
+    if sign == 1 { fval = 0.0 - fval }
+    return pfx + "(" + ustr + ") m=" + frac_hex + " => " + fmt_num_clean(fval, "NORM")
+}
+
+/// Encode a decimal float string (e.g. "1.0", "-2.5", "0.5") into IEEE-754 binary32 packed 64-bit value.
+pub fn p64_ieee_f32_encode(raw str) str {
+    var v float = m_parse_num(raw)
+    var neg bool = false
+    if raw.len() > 0 && raw.slice(0, 1) == "-" { neg = true }
+    if v < 0.0 {
+        neg = true
+        v = 0.0 - v
+    }
+    var sbit int = 0
+    if neg { sbit = 1 }
+    if v == 0.0 {
+        return p64_pack(0, 0, sbit * 32768, 0)
+    }
+    var exp int = 127
+    var m float = v
+    while m >= 2.0 && exp < 254 {
+        m = m * 0.5
+        exp = exp + 1
+    }
+    while m < 1.0 && exp > 1 {
+        m = m * 2.0
+        exp = exp - 1
+    }
+    var frac float = m - 1.0
+    if frac < 0.0 { frac = 0.0 }
+    // Extract 23 mantissa bits (top 7 into frac_hi, low 16 into w0) with round-to-nearest
+    var frac_hi int = 0
+    var i int = 0
+    while i < 7 {
+        frac = frac * 2.0
+        frac_hi = frac_hi * 2
+        if frac >= 1.0 {
+            frac_hi = frac_hi + 1
+            frac = frac - 1.0
+        }
+        i = i + 1
+    }
+    var w0 int = 0
+    var j int = 0
+    while j < 16 {
+        frac = frac * 2.0
+        w0 = w0 * 2
+        if frac >= 1.0 {
+            w0 = w0 + 1
+            frac = frac - 1.0
+        }
+        j = j + 1
+    }
+    if frac >= 0.5 {
+        w0 = w0 + 1
+        if w0 >= 65536 {
+            w0 = 0
+            frac_hi = frac_hi + 1
+            if frac_hi >= 128 {
+                frac_hi = 0
+                exp = exp + 1
+            }
+        }
+    }
+    var w1 int = sbit * 32768 + (exp % 256) * 128 + frac_hi
+    return p64_pack(0, 0, w1, w0)
 }

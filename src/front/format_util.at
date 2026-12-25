@@ -312,38 +312,56 @@ pub fn fmt_grouped(s str) str {
     return prefix + grouped + tail
 }
 
-/// Display size tier ("lg" | "md" | "sm") based on string length for responsive readout scaling.
+/// Display size tier ("lg" | "md" | "sm" | "xs") based on string length for responsive readout scaling.
 pub fn display_tier(s str) str {
     var n int = s.len()
-    if n <= 12 {
-        return "lg"
-    }
-    if n <= 18 {
-        return "md"
-    }
-    return "sm"
+    if n <= 12 { return "lg" }
+    if n <= 18 { return "md" }
+    if n <= 28 { return "sm" }
+    return "xs"
 }
 
-/// Remove commas and normalize pasted unicode operators for copy/paste hygiene.
+/// Remove thousands commas and normalize pasted unicode operators for copy/paste hygiene.
+/// Preserves argument commas inside parenthesized function calls (e.g. "nCr(10, 3)").
 pub fn sanitize_expr_text(raw str) str {
     var out str = ""
+    var depth int = 0
     var i int = 0
     var n int = raw.len()
     while i < n {
         var c str = raw.slice(i, i + 1)
-        if c == "," || c == " " || c == "\t" || c == "\n" || c == "\r" {
-            // skip separators
+        if c == "(" { depth = depth + 1 }
+        if c == ")" && depth > 0 { depth = depth - 1 }
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            // skip whitespace
         } else {
-            if c == "×" {
-                out = out + "*"
+            if c == "," {
+                // Keep comma as argument separator inside function parens unless thousands-grouped (d,ddd)
+                var is_thousands bool = false
+                if i + 3 < n && i > 0 {
+                    var prev_d bool = m_digit_i(raw.slice(i - 1, i)) >= 0
+                    var d1 bool = m_digit_i(raw.slice(i + 1, i + 2)) >= 0
+                    var d2 bool = m_digit_i(raw.slice(i + 2, i + 3)) >= 0
+                    var d3 bool = m_digit_i(raw.slice(i + 3, i + 4)) >= 0
+                    if prev_d && d1 && d2 && d3 {
+                        is_thousands = true
+                    }
+                }
+                if depth > 0 && !is_thousands {
+                    out = out + ","
+                }
             } else {
-                if c == "÷" {
-                    out = out + "/"
+                if c == "×" {
+                    out = out + "*"
                 } else {
-                    if c == "−" {
-                        out = out + "-"
+                    if c == "÷" {
+                        out = out + "/"
                     } else {
-                        out = out + c
+                        if c == "−" {
+                            out = out + "-"
+                        } else {
+                            out = out + c
+                        }
                     }
                 }
             }

@@ -35,7 +35,8 @@ class TestM3Prog64Core(unittest.TestCase):
             (p / "pac.at").write_text('name: "m3_prog64_test"\nversion: "0.1.0"\nscene: "ui"\n')
             front = p / "src" / "front"
             front.mkdir(parents=True)
-            shutil.copy2(SRC_FRONT / "prog_util.at", front / "prog_util.at")
+            for name in ("math_util.at", "format_util.at", "prog_util.at"):
+                shutil.copy2(SRC_FRONT / name, front / name)
 
             app_src = '''use prog_util: p64_pack, p64_zero, p64_w, p64_mask, p64_push_digit, p64_not, p64_neg, p64_bswap, p64_popcnt, p64_toggle_bit, p64_binop, p64_fmt, p64_copy_str, p64_ascii, p64_ipv4, p64_size_hint, p64_eval_expr, p64_eval_is_ok, p64_eval_val
 

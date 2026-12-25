@@ -1,11 +1,12 @@
-// hist_util.at — Pure Auto calculation history stack (up to 50 entries) and memory register helpers.
-// Serialized as newline-delimited "expr||result" for zero-dependency storage.get/set persistence.
+// hist_util.at — Pure Auto v2.0 calculation history stack (up to 50 entries) with notes,
+// batch export, bilingual labels, and BigDecimal memory register helpers.
+// Serialized as newline-delimited "expr||result" or "expr||result||note" (backwards-compatible).
 
-use math_util: m_parse_num
-use format_util: fmt_num_clean, fmt_grouped
+use dec_util: dec_parse, dec_is_err, dec_zero, dec_add, dec_sub, dec_fmt
+use format_util: fmt_grouped
 
-fn find_sep(line str) int {
-    var i int = 0
+fn find_sep_from(line str, start int) int {
+    var i int = start
     var n int = line.len()
     while i + 1 < n {
         if line.slice(i, i + 2) == "||" {
@@ -19,9 +20,7 @@ fn find_sep(line str) int {
 /// Prepend a new "expr||res" entry and cap history at 50 entries.
 pub fn hist_push(data str, expr str, res str) str {
     var entry str = expr + "||" + res
-    if data == "" {
-        return entry
-    }
+    if data == "" { return entry }
     var out str = entry
     var count int = 1
     var start int = 0
@@ -30,9 +29,7 @@ pub fn hist_push(data str, expr str, res str) str {
     while i <= n && count < 50 {
         var at_end bool = i == n
         var is_nl bool = false
-        if !at_end && data.slice(i, i + 1) == "\n" {
-            is_nl = true
-        }
+        if !at_end && data.slice(i, i + 1) == "\n" { is_nl = true }
         if at_end || is_nl {
             if i > start {
                 out = out + "\n" + data.slice(start, i)
@@ -46,9 +43,7 @@ pub fn hist_push(data str, expr str, res str) str {
 }
 
 pub fn hist_count(data str) int {
-    if data == "" {
-        return 0
-    }
+    if data == "" { return 0 }
     var count int = 0
     var start int = 0
     var i int = 0
@@ -56,13 +51,9 @@ pub fn hist_count(data str) int {
     while i <= n {
         var at_end bool = i == n
         var is_nl bool = false
-        if !at_end && data.slice(i, i + 1) == "\n" {
-            is_nl = true
-        }
+        if !at_end && data.slice(i, i + 1) == "\n" { is_nl = true }
         if at_end || is_nl {
-            if i > start {
-                count = count + 1
-            }
+            if i > start { count = count + 1 }
             start = i + 1
         }
         i = i + 1
@@ -71,9 +62,7 @@ pub fn hist_count(data str) int {
 }
 
 fn hist_get_line(data str, idx int) str {
-    if data == "" || idx < 0 {
-        return ""
-    }
+    if data == "" || idx < 0 { return "" }
     var cur int = 0
     var start int = 0
     var i int = 0
@@ -81,14 +70,10 @@ fn hist_get_line(data str, idx int) str {
     while i <= n {
         var at_end bool = i == n
         var is_nl bool = false
-        if !at_end && data.slice(i, i + 1) == "\n" {
-            is_nl = true
-        }
+        if !at_end && data.slice(i, i + 1) == "\n" { is_nl = true }
         if at_end || is_nl {
             if i > start {
-                if cur == idx {
-                    return data.slice(start, i)
-                }
+                if cur == idx { return data.slice(start, i) }
                 cur = cur + 1
             }
             start = i + 1
@@ -100,60 +85,166 @@ fn hist_get_line(data str, idx int) str {
 
 pub fn hist_get_expr(data str, idx int) str {
     var line str = hist_get_line(data, idx)
-    var p int = find_sep(line)
-    if p < 0 {
-        return ""
-    }
+    var p int = find_sep_from(line, 0)
+    if p < 0 { return "" }
     return line.slice(0, p)
 }
 
 pub fn hist_get_res(data str, idx int) str {
     var line str = hist_get_line(data, idx)
-    var p int = find_sep(line)
-    if p < 0 {
-        return ""
+    var p1 int = find_sep_from(line, 0)
+    if p1 < 0 { return "" }
+    var p2 int = find_sep_from(line, p1 + 2)
+    if p2 < 0 { return line.slice(p1 + 2, line.len()) }
+    return line.slice(p1 + 2, p2)
+}
+
+pub fn hist_get_note(data str, idx int) str {
+    var line str = hist_get_line(data, idx)
+    var p1 int = find_sep_from(line, 0)
+    if p1 < 0 { return "" }
+    var p2 int = find_sep_from(line, p1 + 2)
+    if p2 < 0 { return "" }
+    return line.slice(p2 + 2, line.len())
+}
+
+fn clean_note(raw str) str {
+    var out str = ""
+    var i int = 0
+    var n int = raw.len()
+    while i < n {
+        var c str = raw.slice(i, i + 1)
+        if c != "\n" && c != "\r" && c != "|" {
+            out = out + c
+        }
+        i = i + 1
     }
-    return line.slice(p + 2, line.len())
+    return out
+}
+
+/// Attach or update a note on history entry `idx` without losing expression/result.
+pub fn hist_set_note(data str, idx int, note str) str {
+    if data == "" || idx < 0 { return data }
+    var cn str = clean_note(note)
+    var out str = ""
+    var cur int = 0
+    var start int = 0
+    var i int = 0
+    var n int = data.len()
+    while i <= n {
+        var at_end bool = i == n
+        var is_nl bool = false
+        if !at_end && data.slice(i, i + 1) == "\n" { is_nl = true }
+        if at_end || is_nl {
+            if i > start {
+                var line str = data.slice(start, i)
+                var out_line str = line
+                if cur == idx {
+                    var p1 int = find_sep_from(line, 0)
+                    if p1 >= 0 {
+                        var e str = line.slice(0, p1)
+                        var p2 int = find_sep_from(line, p1 + 2)
+                        var r str = line.slice(p1 + 2, line.len())
+                        if p2 >= 0 { r = line.slice(p1 + 2, p2) }
+                        if cn == "" {
+                            out_line = e + "||" + r
+                        } else {
+                            out_line = e + "||" + r + "||" + cn
+                        }
+                    }
+                }
+                if out != "" { out = out + "\n" }
+                out = out + out_line
+                cur = cur + 1
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return out
 }
 
 pub fn hist_row_label(data str, idx int) str {
     var line str = hist_get_line(data, idx)
-    var p int = find_sep(line)
-    if p < 0 {
-        return ""
+    var p1 int = find_sep_from(line, 0)
+    if p1 < 0 { return "" }
+    var e str = line.slice(0, p1)
+    var p2 int = find_sep_from(line, p1 + 2)
+    var r str = line.slice(p1 + 2, line.len())
+    var note str = ""
+    if p2 >= 0 {
+        r = line.slice(p1 + 2, p2)
+        note = line.slice(p2 + 2, line.len())
     }
-    var e str = line.slice(0, p)
-    var r str = line.slice(p + 2, line.len())
-    return e + " = " + fmt_grouped(r)
+    var base str = e + " = " + fmt_grouped(r)
+    if note != "" { return "[" + note + "] " + base }
+    return base
+}
+
+/// Export all history entries as clean multi-line tape text for one-click clipboard copy.
+pub fn hist_export_all(data str) str {
+    var c int = hist_count(data)
+    if c == 0 { return "" }
+    var out str = ""
+    var i int = 0
+    while i < c {
+        var e str = hist_get_expr(data, i)
+        var r str = hist_get_res(data, i)
+        var note str = hist_get_note(data, i)
+        var row str = e + " = " + r
+        if note != "" { row = row + "  # " + note }
+        if out != "" { out = out + "\n" }
+        out = out + row
+        i = i + 1
+    }
+    return out
 }
 
 pub fn hist_btn_label(data str) str {
     var c int = hist_count(data)
-    if c == 0 {
-        return "◷ History"
-    }
+    if c == 0 { return "◷ History" }
     return "◷ History (" + c.to_string() + ")"
+}
+
+pub fn hist_btn_label_lang(data str, lang str) str {
+    var c int = hist_count(data)
+    if lang == "zh" {
+        if c == 0 { return "◷ 历史" }
+        return "◷ 历史 (" + c.to_string() + ")"
+    }
+    return hist_btn_label(data)
 }
 
 pub fn hist_page_info(data str, offset int, page_size int) str {
     var c int = hist_count(data)
-    if c == 0 {
-        return "No history yet"
-    }
+    if c == 0 { return "No history yet" }
     var a int = offset + 1
     var b int = offset + page_size
-    if b > c {
-        b = c
-    }
+    if b > c { b = c }
     return a.to_string() + "-" + b.to_string() + " / " + c.to_string()
 }
 
+pub fn hist_page_info_lang(data str, offset int, page_size int, lang str) str {
+    var c int = hist_count(data)
+    if c == 0 {
+        if lang == "zh" { return "暂无计算历史" }
+        return "No history yet"
+    }
+    return hist_page_info(data, offset, page_size)
+}
+
 pub fn mem_add(cur str, delta str, fmt_mode str) str {
-    var v float = m_parse_num(cur) + m_parse_num(delta)
-    return fmt_num_clean(v, fmt_mode)
+    var a str = dec_parse(cur)
+    if dec_is_err(a) { a = dec_zero() }
+    var b str = dec_parse(delta)
+    if dec_is_err(b) { b = dec_zero() }
+    return dec_fmt(dec_add(a, b), fmt_mode, 34)
 }
 
 pub fn mem_sub(cur str, delta str, fmt_mode str) str {
-    var v float = m_parse_num(cur) - m_parse_num(delta)
-    return fmt_num_clean(v, fmt_mode)
+    var a str = dec_parse(cur)
+    if dec_is_err(a) { a = dec_zero() }
+    var b str = dec_parse(delta)
+    if dec_is_err(b) { b = dec_zero() }
+    return dec_fmt(dec_sub(a, b), fmt_mode, 34)
 }
