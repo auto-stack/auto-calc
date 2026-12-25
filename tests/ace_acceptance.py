@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Permanent ACE acceptance suite for auto-calc (PLAN-064 B-A11 + PLAN-001 M1).
+"""Permanent ACE acceptance suite for auto-calc (PLAN-064 B-A11 + PLAN-001 M1 + PLAN-002 M2).
 
-Covers tests/acceptance.atd (T1-T15), dual-instance isolation, close/late/reopen
-lifecycle, and negative no-fallback control through the prepared ACE candidate
-tool (`AUTO_UI_TOOL_BIN`, `AUTO_UI_ENGINE=ace`). Never compiles prerequisites.
+Covers tests/acceptance.atd (T1-T18), dual-instance isolation, close/late/reopen
+lifecycle, cross-restart storage persistence, and negative no-fallback control
+through the prepared ACE candidate tool (`AUTO_UI_TOOL_BIN`, `AUTO_UI_ENGINE=ace`).
 
 Usage:
     AUTO_UI_TOOL_BIN=<path/to/auto-ui-tool> python3 -m unittest tests/ace_acceptance.py -v
@@ -20,26 +20,29 @@ from pathlib import Path
 APP_ROOT = Path(__file__).resolve().parents[1]
 APP_ENTRY = APP_ROOT / "src" / "front" / "app.at"
 
-# Basic mode action target indices (M1 4x6 keypad, zero empty holes).
-B_BASIC, B_SCI, B_PROG, B_COPY = 0, 1, 2, 3
-B_PERCENT, B_CE, B_CLEAR, B_BACK = 4, 5, 6, 7
-B_LPAREN, B_RPAREN, B_SQRT, B_DIV = 8, 9, 10, 11
-B_7, B_8, B_9, B_MUL = 12, 13, 14, 15
-B_4, B_5, B_6, B_SUB = 16, 17, 18, 19
-B_1, B_2, B_3, B_ADD = 20, 21, 22, 23
-B_NEG, B_0, B_DOT, B_EQ = 24, 25, 26, 27
+# Basic mode action target indices (M2: mode tabs + History/Paste/Copy + Memory bar + 4x6 keypad).
+B_BASIC, B_SCI, B_PROG = 0, 1, 2
+B_HIST, B_PASTE, B_COPY = 3, 4, 5
+B_MC, B_MR, B_MADD, B_MSUB, B_MS = 6, 7, 8, 9, 10
+B_PERCENT, B_CE, B_CLEAR, B_BACK = 11, 12, 13, 14
+B_LPAREN, B_RPAREN, B_SQRT, B_DIV = 15, 16, 17, 18
+B_7, B_8, B_9, B_MUL = 19, 20, 21, 22
+B_4, B_5, B_6, B_SUB = 23, 24, 25, 26
+B_1, B_2, B_3, B_ADD = 27, 28, 29, 30
+B_NEG, B_0, B_DOT, B_EQ = 31, 32, 33, 34
 
-# Scientific mode action target indices (angle/fmt pills + 5x3 sci block + 4x6 main).
-S_ANGLE, S_FMT, S_COPY = 3, 4, 5
-S_2ND, S_HYP, S_PI, S_E, S_ANS = 6, 7, 8, 9, 10
-S_SIN, S_COS, S_TAN, S_LN, S_LOG = 11, 12, 13, 14, 15
-S_SQ, S_SQRT, S_POW, S_FACT, S_MOD = 16, 17, 18, 19, 20
-S_PERCENT, S_CE, S_CLEAR, S_BACK = 21, 22, 23, 24
-S_LPAREN, S_RPAREN, S_SQRT2, S_DIV = 25, 26, 27, 28
-S_7, S_8, S_9, S_MUL = 29, 30, 31, 32
-S_4, S_5, S_6, S_SUB = 33, 34, 35, 36
-S_1, S_2, S_3, S_ADD = 37, 38, 39, 40
-S_NEG, S_0, S_DOT, S_EQ = 41, 42, 43, 44
+# Scientific mode action target indices.
+S_ANGLE, S_FMT, S_HIST, S_PASTE, S_COPY = 3, 4, 5, 6, 7
+S_MC, S_MR, S_MADD, S_MSUB, S_MS = 8, 9, 10, 11, 12
+S_2ND, S_HYP, S_PI, S_E, S_ANS = 13, 14, 15, 16, 17
+S_SIN, S_COS, S_TAN, S_LN, S_LOG = 18, 19, 20, 21, 22
+S_SQ, S_SQRT, S_POW, S_FACT, S_MOD = 23, 24, 25, 26, 27
+S_PERCENT, S_CE, S_CLEAR, S_BACK = 28, 29, 30, 31
+S_LPAREN, S_RPAREN, S_SQRT2, S_DIV = 32, 33, 34, 35
+S_7, S_8, S_9, S_MUL = 36, 37, 38, 39
+S_4, S_5, S_6, S_SUB = 40, 41, 42, 43
+S_1, S_2, S_3, S_ADD = 44, 45, 46, 47
+S_NEG, S_0, S_DOT, S_EQ = 48, 49, 50, 51
 
 # Programmer mode action target indices.
 P_HEX = 4
@@ -65,7 +68,7 @@ def script_clicks(targets, start_tick=1, instance=0):
     return [f"{start_tick + i}:click:{instance}:{t}" for i, t in enumerate(targets)]
 
 
-def run_ace_window(script_parts, instances=1, hold_ms=9000, min_frames=1):
+def run_ace_window(script_parts, instances=1, hold_ms=9000, min_frames=1, xdg_state=None):
     tool = require_tool()
     started = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="p064-a11-calc-") as tmp:
@@ -77,6 +80,11 @@ def run_ace_window(script_parts, instances=1, hold_ms=9000, min_frames=1):
         env["AUTO_UI_MIN_FRAMES"] = str(min_frames)
         env["AUTO_UI_TICK_INTERVAL_MS"] = "5"
         env["AUTO_UI_EVIDENCE_PATH"] = str(ev_path)
+        if xdg_state is not None:
+            env.pop("AUTO_UI_APP_STORAGE", None)
+            env["XDG_STATE_HOME"] = str(xdg_state)
+        else:
+            env["AUTO_UI_APP_STORAGE"] = "0"
         if script_parts:
             env["AUTO_UI_SCRIPT"] = ",".join(script_parts)
         else:
@@ -120,7 +128,10 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         frame = ev["frames"][0]
         self.assertGreaterEqual(frame["elements"], 50)
         labels = set(frame["labels"])
-        for required in ("Basic", "Scientific", "Programmer", "0", "1", "9", "+", "-", "*", "/", "=", "C", "CE"):
+        for required in (
+            "Basic", "Scientific", "Programmer", "0", "1", "9", "+", "-", "*", "/", "=", "C", "CE",
+            "MC", "MR", "M+", "M-", "MS", "Paste",
+        ):
             self.assertIn(required, labels, f"missing label {required!r}")
         st = state_of(ev)
         self.assertEqual(st["display"], "0")
@@ -187,7 +198,6 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [t8a] {elapsed:.3f}s")
 
     def test_t8b_scientific_sqrt_real_eval(self):
-        # SD-01 (PLAN-001 M1): sqrt(9) now evaluates to 3 (replaces legacy pass-through gap).
         ev, elapsed = run_ace_window(script_clicks([B_SCI, S_SQRT, S_9, S_RPAREN, S_EQ]))
         self.assertEqual(ev["errors"], [])
         st = state_of(ev)
@@ -229,7 +239,6 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [t10b] {elapsed:.3f}s")
 
     def test_t11_scientific_trig_and_angle_cycle(self):
-        # DEG: sin(30) = 0.5; then cycle DEG -> RAD and compute sin(pi/2) = 1.
         ev, elapsed = run_ace_window(
             script_clicks([B_SCI, S_SIN, S_3, S_0, S_EQ, S_ANGLE, S_SIN, S_PI, S_DIV, S_2, S_EQ])
         )
@@ -243,7 +252,6 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [t11_trig] {elapsed:.3f}s")
 
     def test_t12_live_preview_and_continuation(self):
-        # 2 + 3 * 4 shows live preview "= 14" before '=', then '=' -> 14, then '7' starts fresh "7".
         ev, elapsed = run_ace_window(script_clicks([B_2, B_ADD, B_3, B_MUL, B_4]))
         self.assertEqual(ev["errors"], [])
         self.assertIn("= 14", ev["frames"][0]["labels"])
@@ -254,25 +262,94 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [t12_preview_cont] {elapsed + e2 + e3:.3f}s")
 
     def test_t13_repeat_equals_and_intuitive_percent(self):
-        # 10 + 5 = = = -> 25
         ev1, e1 = run_ace_window(script_clicks([B_1, B_0, B_ADD, B_5, B_EQ, B_EQ, B_EQ]))
         self.assertEqual(state_of(ev1)["display"], "25")
-        # 100 + 10% = 110
         ev2, e2 = run_ace_window(script_clicks([B_1, B_0, B_0, B_ADD, B_1, B_0, B_PERCENT, B_EQ]))
         self.assertEqual(state_of(ev2)["display"], "110")
         print(f"  [t13_repeat_pct] {e1 + e2:.3f}s")
 
     def test_t14_ce_negate_and_error_backspace_recovery(self):
-        # 12 + 345 [CE] 8 = 20
         ev1, e1 = run_ace_window(script_clicks([B_1, B_2, B_ADD, B_3, B_4, B_5, B_CE, B_8, B_EQ]))
         self.assertEqual(state_of(ev1)["display"], "20")
-        # sqrt(-4) = -> Math domain error -> Backspace clears error non-destructively
         ev2, e2 = run_ace_window(script_clicks([B_SQRT, B_4, B_NEG, B_RPAREN, B_EQ]))
         self.assertEqual(state_of(ev2)["error"], "Math domain error")
         ev3, e3 = run_ace_window(script_clicks([B_2, B_DIV, B_0, B_EQ, B_BACK, B_2, B_EQ]))
         self.assertEqual(state_of(ev3)["error"], "")
         self.assertEqual(state_of(ev3)["display"], "1")
         print(f"  [t14_ce_err] {e1 + e2 + e3:.3f}s")
+
+    def test_t15_memory_register_lifecycle(self):
+        # 10 MS -> Clear -> 5 M+ -> Clear -> 3 M- -> Clear -> MR => 12; then MC clears.
+        ev1, e1 = run_ace_window(
+            script_clicks([
+                B_1, B_0, B_MS, B_CLEAR,
+                B_5, B_MADD, B_CLEAR,
+                B_3, B_MSUB, B_CLEAR,
+                B_MR,
+            ])
+        )
+        st1 = state_of(ev1)
+        self.assertEqual(st1["mem_val"], "12")
+        self.assertEqual(st1["mem_set"], "true")
+        self.assertEqual(st1["display"], "12")
+        self.assertIn("M:12", ev1["frames"][0]["labels"])
+        ev2, e2 = run_ace_window(script_clicks([B_7, B_MS, B_MC]))
+        st2 = state_of(ev2)
+        self.assertEqual(st2["mem_val"], "0")
+        self.assertEqual(st2["mem_set"], "false")
+        print(f"  [t15_memory] {e1 + e2:.3f}s")
+
+    def test_t16_history_record_recall_and_clear(self):
+        # Compute 2+3=5, then 4*6=24; open History (B_HIST); click slot 0 result (action 9) -> "24"
+        # Wait: when 2 items exist, actions: 6=Prev,7=Next,8=Clear, 9=UseRes(0),10=UseExpr(0), 11=UseRes(1),12=UseExpr(1)
+        ev1, e1 = run_ace_window(
+            script_clicks([B_2, B_ADD, B_3, B_EQ, B_4, B_MUL, B_6, B_EQ, B_HIST, 12])
+        )
+        st1 = state_of(ev1)
+        self.assertEqual(st1["hist_data"], "4*6||24\n2+3||5")
+        # Slot 1 UseExpr recalled "2+3" into expr for re-editing
+        self.assertEqual(st1["display"], "2+3")
+        # Now clear history (action 8)
+        ev2, e2 = run_ace_window(
+            script_clicks([B_2, B_ADD, B_3, B_EQ, B_HIST, 8])
+        )
+        self.assertEqual(state_of(ev2)["hist_data"], "")
+        print(f"  [t16_history] {e1 + e2:.3f}s")
+
+    def test_t17_sanitized_paste_eval(self):
+        # Toggle Paste (B_PASTE=4), type unicode expression into PasteChanged, click PasteEval (action 8)
+        ev, elapsed = run_ace_window([
+            f"1:click:0:{B_PASTE}",
+            "2:await-type:0:PasteChanged:1200 × 3 ÷ 2 − 1",
+            "3:click:0:8",
+        ])
+        self.assertEqual(ev["errors"], [])
+        st = state_of(ev)
+        self.assertEqual(st["display"], "1799")
+        self.assertEqual(st["expr_line"], "1200*3/2-1 =")
+        self.assertIn("1200*3/2-1||1799", st["hist_data"])
+        print(f"  [t17_paste] {elapsed:.3f}s")
+
+    def test_t18_cross_restart_persistence(self):
+        with tempfile.TemporaryDirectory(prefix="calc-persist-") as xdg:
+            # Process 1: Scientific + RAD + 2+3=5 + MS
+            ev1, e1 = run_ace_window(
+                script_clicks([B_SCI, S_ANGLE, S_2, S_ADD, S_3, S_EQ, S_MS]),
+                xdg_state=xdg,
+            )
+            self.assertEqual(state_of(ev1)["mode"], "scientific")
+            self.assertEqual(state_of(ev1)["angle_unit"], "RAD")
+            storage_file = Path(xdg) / "autoos" / "calculator" / "storage.json"
+            self.assertTrue(storage_file.is_file(), f"storage.json missing at {storage_file}")
+            # Process 2: fresh launch reads persisted state via .Init
+            ev2, e2 = run_ace_window([], xdg_state=xdg)
+            st2 = state_of(ev2)
+            self.assertEqual(st2["mode"], "scientific")
+            self.assertEqual(st2["angle_unit"], "RAD")
+            self.assertEqual(st2["mem_val"], "5")
+            self.assertEqual(st2["mem_set"], "true")
+            self.assertEqual(st2["hist_data"], "2+3||5")
+            print(f"  [t18_persist] {e1 + e2:.3f}s")
 
     def test_dual_instance_isolation(self):
         steps = [f"1:click:0:{B_2}", f"2:click:1:{B_7}"]

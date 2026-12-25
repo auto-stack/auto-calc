@@ -1,0 +1,159 @@
+// hist_util.at — Pure Auto calculation history stack (up to 50 entries) and memory register helpers.
+// Serialized as newline-delimited "expr||result" for zero-dependency storage.get/set persistence.
+
+use math_util: m_parse_num
+use format_util: fmt_num_clean, fmt_grouped
+
+fn find_sep(line str) int {
+    var i int = 0
+    var n int = line.len()
+    while i + 1 < n {
+        if line.slice(i, i + 2) == "||" {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+/// Prepend a new "expr||res" entry and cap history at 50 entries.
+pub fn hist_push(data str, expr str, res str) str {
+    var entry str = expr + "||" + res
+    if data == "" {
+        return entry
+    }
+    var out str = entry
+    var count int = 1
+    var start int = 0
+    var i int = 0
+    var n int = data.len()
+    while i <= n && count < 50 {
+        var at_end bool = i == n
+        var is_nl bool = false
+        if !at_end && data.slice(i, i + 1) == "\n" {
+            is_nl = true
+        }
+        if at_end || is_nl {
+            if i > start {
+                out = out + "\n" + data.slice(start, i)
+                count = count + 1
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return out
+}
+
+pub fn hist_count(data str) int {
+    if data == "" {
+        return 0
+    }
+    var count int = 0
+    var start int = 0
+    var i int = 0
+    var n int = data.len()
+    while i <= n {
+        var at_end bool = i == n
+        var is_nl bool = false
+        if !at_end && data.slice(i, i + 1) == "\n" {
+            is_nl = true
+        }
+        if at_end || is_nl {
+            if i > start {
+                count = count + 1
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return count
+}
+
+fn hist_get_line(data str, idx int) str {
+    if data == "" || idx < 0 {
+        return ""
+    }
+    var cur int = 0
+    var start int = 0
+    var i int = 0
+    var n int = data.len()
+    while i <= n {
+        var at_end bool = i == n
+        var is_nl bool = false
+        if !at_end && data.slice(i, i + 1) == "\n" {
+            is_nl = true
+        }
+        if at_end || is_nl {
+            if i > start {
+                if cur == idx {
+                    return data.slice(start, i)
+                }
+                cur = cur + 1
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+pub fn hist_get_expr(data str, idx int) str {
+    var line str = hist_get_line(data, idx)
+    var p int = find_sep(line)
+    if p < 0 {
+        return ""
+    }
+    return line.slice(0, p)
+}
+
+pub fn hist_get_res(data str, idx int) str {
+    var line str = hist_get_line(data, idx)
+    var p int = find_sep(line)
+    if p < 0 {
+        return ""
+    }
+    return line.slice(p + 2, line.len())
+}
+
+pub fn hist_row_label(data str, idx int) str {
+    var line str = hist_get_line(data, idx)
+    var p int = find_sep(line)
+    if p < 0 {
+        return ""
+    }
+    var e str = line.slice(0, p)
+    var r str = line.slice(p + 2, line.len())
+    return e + " = " + fmt_grouped(r)
+}
+
+pub fn hist_btn_label(data str) str {
+    var c int = hist_count(data)
+    if c == 0 {
+        return "◷ History"
+    }
+    return "◷ History (" + c.to_string() + ")"
+}
+
+pub fn hist_page_info(data str, offset int, page_size int) str {
+    var c int = hist_count(data)
+    if c == 0 {
+        return "No history yet"
+    }
+    var a int = offset + 1
+    var b int = offset + page_size
+    if b > c {
+        b = c
+    }
+    return a.to_string() + "-" + b.to_string() + " / " + c.to_string()
+}
+
+pub fn mem_add(cur str, delta str, fmt_mode str) str {
+    var v float = m_parse_num(cur) + m_parse_num(delta)
+    return fmt_num_clean(v, fmt_mode)
+}
+
+pub fn mem_sub(cur str, delta str, fmt_mode str) str {
+    var v float = m_parse_num(cur) - m_parse_num(delta)
+    return fmt_num_clean(v, fmt_mode)
+}
