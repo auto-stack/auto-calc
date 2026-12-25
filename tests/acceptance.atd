@@ -70,6 +70,11 @@
 - **T17**：Paste 输入框清洗 Unicode `1200 × 3 ÷ 2 − 1` 并求值 `1799` 且写入历史
 - **T18**：跨进程重启（`$XDG_STATE_HOME/autoos/calculator/storage.json`）恢复模式、角度制、记忆与历史
 
+### T19–T21: M3 64 位程序员模式、Bit Grid 与速览解码
+- **T19**：切换 `Signed` 二补码与 `DWORD → WORD → BYTE` 字宽截断（`-1` 在 BYTE 下显 `HEX FF`、`DEC -1`）
+- **T20**：进入 `Bit Grid` 点击翻转 bit 0 与 bit 8 得 `HEX 101` / `DEC 257` / `IPv4 0.0.1.1` / `bits:2`，`BSWAP` 得 `HEX 101 0000`
+- **T21**：程序员表达式条求值 `(1 << 16) - 1 = FFFF` 与 `0x4142` 实时解码 `ASCII 'AB'`
+
 ### T9: Programmer HEX FF+1=100
 - **当** [C, Programmer] 切换、[HEX] 切基（pbase=HEX 前置断言）
 - **且** 依次按键 [F, F, +, 1, =]

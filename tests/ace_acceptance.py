@@ -44,12 +44,16 @@ S_4, S_5, S_6, S_SUB = 40, 41, 42, 43
 S_1, S_2, S_3, S_ADD = 44, 45, 46, 47
 S_NEG, S_0, S_DOT, S_EQ = 48, 49, 50, 51
 
-# Programmer mode action target indices.
-P_HEX = 4
-P_F = 25
-P_1 = 37
-P_ADD = 40
-P_EQ = 42
+# Programmer mode action target indices (M3: 64-bit toolbar + 4-base + 6x2 bit ops + 6x1 HEX + 4x5 main).
+P_WORD, P_SIGNED, P_BITVIEW, P_EXPR, P_PFX, P_COPY = 3, 4, 5, 6, 7, 8
+P_HEX, P_DEC, P_OCT, P_BIN = 9, 10, 11, 12
+P_BSWAP = 28
+P_A, P_B, P_C, P_D, P_E, P_F = 29, 30, 31, 32, 33, 34
+P_1, P_ADD, P_NEG, P_EQ = 47, 50, 51, 54
+# In Bit Grid view (DWORD 32-bit): bits 31..0 map to actions 17..48 (action 48 = bit 0, action 40 = bit 8).
+BG_BIT8, BG_BIT0, BG_BSWAP = 40, 48, 51
+# In Expr open view: 17 = PExprChanged, 18 = PExprEval.
+PE_EVAL = 18
 
 
 def require_tool() -> Path:
@@ -350,6 +354,52 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
             self.assertEqual(st2["mem_set"], "true")
             self.assertEqual(st2["hist_data"], "2+3||5")
             print(f"  [t18_persist] {e1 + e2:.3f}s")
+
+    def test_t19_programmer_word_width_and_signed_twos_complement(self):
+        # Programmer -> Signed -> 1 -> NEG (-1 in DWORD = FFFF FFFF) -> cycle WORD -> cycle BYTE (FF, DEC -1)
+        ev, elapsed = run_ace_window(
+            script_clicks([B_PROG, P_SIGNED, P_1, P_NEG, P_WORD, P_WORD])
+        )
+        self.assertEqual(ev["errors"], [])
+        st = state_of(ev)
+        self.assertEqual(st["pword"], "BYTE")
+        self.assertEqual(st["psigned"], "true")
+        labels = set(ev["frames"][0]["labels"])
+        self.assertIn("HEX  FF", labels)
+        self.assertIn("DEC  -1", labels)
+        print(f"  [t19_prog_word_sign] {elapsed:.3f}s")
+
+    def test_t20_programmer_bit_grid_toggle_and_bswap(self):
+        # Programmer -> Bit Grid -> toggle bit 0 & bit 8 (0x101 = 257) -> BSWAP (0x01010000 = 101 0000)
+        ev1, e1 = run_ace_window(script_clicks([B_PROG, P_BITVIEW, BG_BIT0, BG_BIT8]))
+        self.assertEqual(ev1["errors"], [])
+        lbls1 = ev1["frames"][0]["labels"]
+        self.assertIn("HEX  101", lbls1)
+        self.assertIn("DEC  257", lbls1)
+        self.assertTrue(any("IPv4 0.0.1.1" in s and "bits:2" in s for s in lbls1), f"missing decode strip: {lbls1}")
+        ev2, e2 = run_ace_window(script_clicks([B_PROG, P_BITVIEW, BG_BIT0, BG_BIT8, BG_BSWAP]))
+        self.assertIn("HEX  101 0000", ev2["frames"][0]["labels"])
+        print(f"  [t20_bitgrid_bswap] {e1 + e2:.3f}s")
+
+    def test_t21_programmer_mixed_radix_expr_and_ascii_decoder(self):
+        # Programmer -> Expr -> eval "(1 << 16) - 1" => HEX FFFF; and eval "0x4142" => ASCII 'AB'
+        ev1, e1 = run_ace_window([
+            f"1:click:0:{B_PROG}",
+            f"2:click:0:{P_EXPR}",
+            "3:await-type:0:PExprChanged:(1 << 16) - 1",
+            f"4:click:0:{PE_EVAL}",
+        ])
+        self.assertEqual(ev1["errors"], [])
+        self.assertIn("HEX  FFFF", ev1["frames"][0]["labels"])
+        ev2, e2 = run_ace_window([
+            f"1:click:0:{B_PROG}",
+            f"2:click:0:{P_EXPR}",
+            "3:await-type:0:PExprChanged:0x4142",
+            f"4:click:0:{PE_EVAL}",
+        ])
+        lbls2 = ev2["frames"][0]["labels"]
+        self.assertTrue(any("ASCII 'AB'" in s for s in lbls2), f"missing ASCII 'AB': {lbls2}")
+        print(f"  [t21_prog_expr_ascii] {e1 + e2:.3f}s")
 
     def test_dual_instance_isolation(self):
         steps = [f"1:click:0:{B_2}", f"2:click:1:{B_7}"]

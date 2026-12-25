@@ -1,22 +1,156 @@
-// prog_util.at — PLAN-615 T-07: Programmer 模式 32 位无符号肢运算库。
+// prog_util.at — M3: 64-bit 4-limb (16-bit × 4) pure-integer programmer engine.
+// All limbs stay < 65536 and all intermediate expressions stay < 2^22, guaranteeing
+// bit-exact parity across ACE AV (i32), A2R, and Vue TS (53-bit exact number).
 //
-// 双端纯度约束（vue TS / VM 双轨精确一致的根基）：
-// - 仅用 + - * / % 比较 与 str 拼接/slice——TS 适配器对「双双整型」的 / 与
-//   % 降级 Math.trunc（ts_adapter），与 VM 整型除/模逐位同语义；
-// - 32 位值以 16-bit 肢对 (hi, lo) 承载，恒 hi, lo < 65536；一切变量存储
-//   < 2^21、表达式中间值 < 2^48——VM `int` 状态截断 i32（2^31+ 不可存）与
-//   TS number 53-bit 精确域的共同安全区（VM 探针实测，PLAN-615 执行收据）；
-// - 禁用位运算方法（.and/.or/…）：a2ts 无映射（vue 端会断）——AND/OR/XOR
-//   以 16-bit 位循环（/p %2 提取）实现，SHL/SHR 由调用方以倍增/折半循环
-//   迭代，循环体全部肢安全。
-//
-// 运算形态：二元运算拆 lo/hi 两次调用（pop_lo / pop_hi，op 参数分派），
-// 调用方（app.at 处理器）对除零先判定（blo==0 && bhi==0 → 置错误不调）。
+// Packed representation: "w3:w2:w1:w0" (w0=bits 0..15, w1=16..31, w2=32..47, w3=48..63).
 
-// ── 输入解析 ──
+// ── Packing & Limb Extraction ──
 
-/// 数字/十六进制字符 → 数值；超基底或非法 → -1（调用方忽略该键）。
-fn pdigit_val(ch str, base int) int {
+fn parse_u16(s str) int {
+    var acc int = 0
+    var i int = 0
+    var n int = s.len()
+    while i < n {
+        var c str = s.slice(i, i + 1)
+        var d int = 0
+        if c == "1" { d = 1 }
+        if c == "2" { d = 2 }
+        if c == "3" { d = 3 }
+        if c == "4" { d = 4 }
+        if c == "5" { d = 5 }
+        if c == "6" { d = 6 }
+        if c == "7" { d = 7 }
+        if c == "8" { d = 8 }
+        if c == "9" { d = 9 }
+        acc = acc * 10 + d
+        i = i + 1
+    }
+    return acc
+}
+
+pub fn p64_pack(w3 int, w2 int, w1 int, w0 int) str {
+    return w3.to_string() + ":" + w2.to_string() + ":" + w1.to_string() + ":" + w0.to_string()
+}
+
+pub fn p64_zero() str {
+    return "0:0:0:0"
+}
+
+/// Extract limb: idx=3 (bits 48..63), 2 (32..47), 1 (16..31), 0 (0..15).
+pub fn p64_w(v str, idx int) int {
+    var n int = v.len()
+    var part int = 0
+    var start int = 0
+    var target int = 3 - idx
+    var i int = 0
+    while i <= n {
+        var at_end bool = i == n
+        var is_col bool = false
+        if !at_end && v.slice(i, i + 1) == ":" {
+            is_col = true
+        }
+        if at_end || is_col {
+            if part == target {
+                return parse_u16(v.slice(start, i))
+            }
+            part = part + 1
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+pub fn p64_word_bits(word str) int {
+    if word == "BYTE" { return 8 }
+    if word == "WORD" { return 16 }
+    if word == "DWORD" { return 32 }
+    return 64
+}
+
+pub fn p64_base_radix(base str) int {
+    if base == "HEX" { return 16 }
+    if base == "OCT" { return 8 }
+    if base == "BIN" { return 2 }
+    return 10
+}
+
+pub fn p64_mask(v str, bits int) str {
+    var w3 int = p64_w(v, 3) % 65536
+    var w2 int = p64_w(v, 2) % 65536
+    var w1 int = p64_w(v, 1) % 65536
+    var w0 int = p64_w(v, 0) % 65536
+    if bits == 8 {
+        return p64_pack(0, 0, 0, w0 % 256)
+    }
+    if bits == 16 {
+        return p64_pack(0, 0, 0, w0)
+    }
+    if bits == 32 {
+        return p64_pack(0, 0, w1, w0)
+    }
+    return p64_pack(w3, w2, w1, w0)
+}
+
+pub fn p64_is_zero(v str) bool {
+    return p64_w(v, 0) == 0 && p64_w(v, 1) == 0 && p64_w(v, 2) == 0 && p64_w(v, 3) == 0
+}
+
+fn pow2_small(k int) int {
+    var p int = 1
+    var i int = 0
+    while i < k {
+        p = p * 2
+        i = i + 1
+    }
+    return p
+}
+
+/// Read bit `bit_idx` (0..63) -> 0 or 1.
+pub fn p64_get_bit(v str, bit_idx int) int {
+    var limb int = bit_idx / 16
+    var off int = bit_idx % 16
+    var w int = p64_w(v, limb)
+    var p int = pow2_small(off)
+    return (w / p) % 2
+}
+
+/// Flip bit `bit_idx` (0..63) and mask to `bits`.
+pub fn p64_toggle_bit(v str, bit_idx int, bits int) str {
+    if bit_idx < 0 || bit_idx >= bits {
+        return p64_mask(v, bits)
+    }
+    var w3 int = p64_w(v, 3)
+    var w2 int = p64_w(v, 2)
+    var w1 int = p64_w(v, 1)
+    var w0 int = p64_w(v, 0)
+    var limb int = bit_idx / 16
+    var p int = pow2_small(bit_idx % 16)
+    if limb == 0 {
+        if (w0 / p) % 2 == 1 { w0 = w0 - p } else { w0 = w0 + p }
+    }
+    if limb == 1 {
+        if (w1 / p) % 2 == 1 { w1 = w1 - p } else { w1 = w1 + p }
+    }
+    if limb == 2 {
+        if (w2 / p) % 2 == 1 { w2 = w2 - p } else { w2 = w2 + p }
+    }
+    if limb == 3 {
+        if (w3 / p) % 2 == 1 { w3 = w3 - p } else { w3 = w3 + p }
+    }
+    return p64_mask(p64_pack(w3, w2, w1, w0), bits)
+}
+
+pub fn p64_is_neg(v str, bits int, signed bool) bool {
+    if !signed {
+        return false
+    }
+    return p64_get_bit(v, bits - 1) == 1
+}
+
+// ── Digit Input & Single-Value Unary Ops ──
+
+pub fn pdigit_val(ch str, base int) int {
     var v int = -1
     if ch == "0" { v = 0 }
     if ch == "1" { v = 1 }
@@ -29,12 +163,12 @@ fn pdigit_val(ch str, base int) int {
     if ch == "8" { v = 8 }
     if ch == "9" { v = 9 }
     if base == 16 {
-        if ch == "A" { v = 10 }
-        if ch == "B" { v = 11 }
-        if ch == "C" { v = 12 }
-        if ch == "D" { v = 13 }
-        if ch == "E" { v = 14 }
-        if ch == "F" { v = 15 }
+        if ch == "A" || ch == "a" { v = 10 }
+        if ch == "B" || ch == "b" { v = 11 }
+        if ch == "C" || ch == "c" { v = 12 }
+        if ch == "D" || ch == "d" { v = 13 }
+        if ch == "E" || ch == "e" { v = 14 }
+        if ch == "F" || ch == "f" { v = 15 }
     }
     if v >= base {
         v = -1
@@ -42,491 +176,795 @@ fn pdigit_val(ch str, base int) int {
     return v
 }
 
-/// 输入推进（value*base+d）低肢——调用方随后以旧 lo 调 pdigit_new_hi。
-fn pdigit_new_lo(lo int, base int, d int) int {
-    var nl int = lo * base + d
-    var c int = nl / 65536
-    return nl - c * 65536
-}
-/// 输入推进高肢（lo 取推进前的旧值；32 位自然 wrap）。
-fn pdigit_new_hi(hi int, lo int, base int, d int) int {
-    var nl int = lo * base + d
-    var c int = nl / 65536
-    return (hi * base + c) % 65536
-}
-
-// ── 二元运算（lo/hi 两次调用形态）──
-
-/// 加法低肢 + 进位输出（进位经 pcarry 取得——两调用共用纯函数）。
-fn padd_lo(alo int, blo int) int {
-    return (alo + blo) % 65536
-}
-fn padd_hi(ahi int, bhi int, alo int, blo int) int {
-    var c int = 0
-    if alo + blo >= 65536 {
-        c = 1
-    }
-    return (ahi + bhi + c) % 65536
+/// Push a digit into 64-bit integer: (v * base + d) & mask(bits).
+pub fn p64_push_digit(v str, base int, d int, bits int) str {
+    var t0 int = p64_w(v, 0) * base + d
+    var c0 int = t0 / 65536
+    var w0 int = t0 - c0 * 65536
+    var t1 int = p64_w(v, 1) * base + c0
+    var c1 int = t1 / 65536
+    var w1 int = t1 - c1 * 65536
+    var t2 int = p64_w(v, 2) * base + c1
+    var c2 int = t2 / 65536
+    var w2 int = t2 - c2 * 65536
+    var t3 int = p64_w(v, 3) * base + c2
+    var w3 int = t3 % 65536
+    return p64_mask(p64_pack(w3, w2, w1, w0), bits)
 }
 
-/// 减法低肢 + 借位（借位在 hi 调用内重算——alo < blo 即借位）。
-fn psub_lo(alo int, blo int) int {
-    var r int = alo - blo
-    if r < 0 {
-        r = r + 65536
-    }
-    return r
-}
-fn psub_hi(ahi int, bhi int, alo int, blo int) int {
-    var b int = 0
-    if alo < blo {
-        b = 1
-    }
-    var r int = ahi - bhi - b
-    if r < 0 {
-        r = r + 65536
-    }
-    return r
+/// Bitwise NOT masked to `bits`.
+pub fn p64_not(v str, bits int) str {
+    var w3 int = 65535 - p64_w(v, 3)
+    var w2 int = 65535 - p64_w(v, 2)
+    var w1 int = 65535 - p64_w(v, 1)
+    var w0 int = 65535 - p64_w(v, 0)
+    return p64_mask(p64_pack(w3, w2, w1, w0), bits)
 }
 
-/// 乘法（8-bit 字节肢积：单积 ≤ 65025、字节和 ≤ 2^19——i32 严格安全；
-/// 16-bit 肢交叉积会到 2^32 溢出 VM i32 乘法，故拆至字节）。
-fn pmul_lo(ahi int, alo int, bhi int, blo int) int {
-    var a0 int = alo % 256
-    var a1 int = alo / 256
-    var a2 int = ahi % 256
-    var a3 int = ahi / 256
-    var b0 int = blo % 256
-    var b1 int = blo / 256
-    var b2 int = bhi % 256
-    var b3 int = bhi / 256
+/// Two's complement negation (-v) masked to `bits`.
+pub fn p64_neg(v str, bits int) str {
+    var inv str = p64_not(v, bits)
+    return p64_add(inv, p64_pack(0, 0, 0, 1), bits)
+}
+
+/// Endian byte swap (BSWAP) for 16 / 32 / 64 bits (8-bit identity).
+pub fn p64_bswap(v str, bits int) str {
+    var w0 int = p64_w(v, 0)
+    var w1 int = p64_w(v, 1)
+    var w2 int = p64_w(v, 2)
+    var w3 int = p64_w(v, 3)
+    var b0 int = w0 % 256
+    var b1 int = w0 / 256
+    var b2 int = w1 % 256
+    var b3 int = w1 / 256
+    var b4 int = w2 % 256
+    var b5 int = w2 / 256
+    var b6 int = w3 % 256
+    var b7 int = w3 / 256
+    if bits == 8 {
+        return p64_pack(0, 0, 0, b0)
+    }
+    if bits == 16 {
+        return p64_pack(0, 0, 0, b0 * 256 + b1)
+    }
+    if bits == 32 {
+        var nw0 int = b2 * 256 + b3
+        var nw1 int = b0 * 256 + b1
+        return p64_pack(0, 0, nw1, nw0)
+    }
+    var nw0 int = b6 * 256 + b7
+    var nw1 int = b4 * 256 + b5
+    var nw2 int = b2 * 256 + b3
+    var nw3 int = b0 * 256 + b1
+    return p64_pack(nw3, nw2, nw1, nw0)
+}
+
+/// Population count (number of set 1 bits within `bits`).
+pub fn p64_popcnt(v str, bits int) int {
+    var cnt int = 0
+    var i int = 0
+    while i < bits {
+        if p64_get_bit(v, i) == 1 {
+            cnt = cnt + 1
+        }
+        i = i + 1
+    }
+    return cnt
+}
+
+// ── 64-bit Arithmetic & Bitwise Binary Operations ──
+
+pub fn p64_add(a str, b str, bits int) str {
+    var s0 int = p64_w(a, 0) + p64_w(b, 0)
+    var c0 int = s0 / 65536
+    var w0 int = s0 - c0 * 65536
+    var s1 int = p64_w(a, 1) + p64_w(b, 1) + c0
+    var c1 int = s1 / 65536
+    var w1 int = s1 - c1 * 65536
+    var s2 int = p64_w(a, 2) + p64_w(b, 2) + c1
+    var c2 int = s2 / 65536
+    var w2 int = s2 - c2 * 65536
+    var s3 int = p64_w(a, 3) + p64_w(b, 3) + c2
+    var w3 int = s3 % 65536
+    return p64_mask(p64_pack(w3, w2, w1, w0), bits)
+}
+
+pub fn p64_sub(a str, b str, bits int) str {
+    var d0 int = p64_w(a, 0) - p64_w(b, 0)
+    var br0 int = 0
+    if d0 < 0 { d0 = d0 + 65536; br0 = 1 }
+    var d1 int = p64_w(a, 1) - p64_w(b, 1) - br0
+    var br1 int = 0
+    if d1 < 0 { d1 = d1 + 65536; br1 = 1 }
+    var d2 int = p64_w(a, 2) - p64_w(b, 2) - br1
+    var br2 int = 0
+    if d2 < 0 { d2 = d2 + 65536; br2 = 1 }
+    var d3 int = p64_w(a, 3) - p64_w(b, 3) - br2
+    if d3 < 0 { d3 = d3 + 65536 }
+    return p64_mask(p64_pack(d3, d2, d1, d0), bits)
+}
+
+/// 8-byte schoolbook multiply (all column sums < 2^20, strictly i32 safe).
+pub fn p64_mul(a str, b str, bits int) str {
+    var aw0 int = p64_w(a, 0); var aw1 int = p64_w(a, 1); var aw2 int = p64_w(a, 2); var aw3 int = p64_w(a, 3)
+    var bw0 int = p64_w(b, 0); var bw1 int = p64_w(b, 1); var bw2 int = p64_w(b, 2); var bw3 int = p64_w(b, 3)
+    var a0 int = aw0 % 256; var a1 int = aw0 / 256
+    var a2 int = aw1 % 256; var a3 int = aw1 / 256
+    var a4 int = aw2 % 256; var a5 int = aw2 / 256
+    var a6 int = aw3 % 256; var a7 int = aw3 / 256
+    var b0 int = bw0 % 256; var b1 int = bw0 / 256
+    var b2 int = bw1 % 256; var b3 int = bw1 / 256
+    var b4 int = bw2 % 256; var b5 int = bw2 / 256
+    var b6 int = bw3 % 256; var b7 int = bw3 / 256
+
     var s int = a0 * b0
-    var out0 int = s % 256
-    var carry int = s / 256
-    s = a1 * b0 + a0 * b1 + carry
-    var out1 int = s % 256
-    carry = s / 256
-    s = a2 * b0 + a1 * b1 + a0 * b2 + carry
-    var out2 int = s % 256
-    carry = s / 256
-    s = a3 * b0 + a2 * b1 + a1 * b2 + a0 * b3 + carry
-    return out1 * 256 + out0
-}
-fn pmul_hi(ahi int, alo int, bhi int, blo int) int {
-    var a0 int = alo % 256
-    var a1 int = alo / 256
-    var a2 int = ahi % 256
-    var a3 int = ahi / 256
-    var b0 int = blo % 256
-    var b1 int = blo / 256
-    var b2 int = bhi % 256
-    var b3 int = bhi / 256
-    var s int = a0 * b0
-    var carry int = s / 256
-    s = a1 * b0 + a0 * b1 + carry
-    carry = s / 256
-    s = a2 * b0 + a1 * b1 + a0 * b2 + carry
-    var out2 int = s % 256
-    carry = s / 256
-    s = a3 * b0 + a2 * b1 + a1 * b2 + a0 * b3 + carry
-    var out3 int = s % 256
-    return out3 * 256 + out2
+    var o0 int = s % 256; var c int = s / 256
+    s = a1 * b0 + a0 * b1 + c
+    var o1 int = s % 256; c = s / 256
+    s = a2 * b0 + a1 * b1 + a0 * b2 + c
+    var o2 int = s % 256; c = s / 256
+    s = a3 * b0 + a2 * b1 + a1 * b2 + a0 * b3 + c
+    var o3 int = s % 256; c = s / 256
+    s = a4 * b0 + a3 * b1 + a2 * b2 + a1 * b3 + a0 * b4 + c
+    var o4 int = s % 256; c = s / 256
+    s = a5 * b0 + a4 * b1 + a3 * b2 + a2 * b3 + a1 * b4 + a0 * b5 + c
+    var o5 int = s % 256; c = s / 256
+    s = a6 * b0 + a5 * b1 + a4 * b2 + a3 * b3 + a2 * b4 + a1 * b5 + a0 * b6 + c
+    var o6 int = s % 256; c = s / 256
+    s = a7 * b0 + a6 * b1 + a5 * b2 + a4 * b3 + a3 * b4 + a2 * b5 + a1 * b6 + a0 * b7 + c
+    var o7 int = s % 256
+    return p64_mask(p64_pack(o7 * 256 + o6, o5 * 256 + o4, o3 * 256 + o2, o1 * 256 + o0), bits)
 }
 
-/// 16-bit 位循环：AND / OR / XOR（p ≤ 16384，r < 65536——肢安全）。
-fn pand16(a int, b int) int {
-    var r int = 0
-    var p int = 1
-    var i int = 0
+fn bit16_and(a int, b int) int {
+    var r int = 0; var p int = 1; var i int = 0
     while i < 16 {
-        var abit int = (a / p) % 2
-        var bbit int = (b / p) % 2
-        if abit == 1 && bbit == 1 {
-            r = r + p
-        }
-        p = p * 2
-        i = i + 1
-    }
-    return r
-}
-fn por16(a int, b int) int {
-    var r int = 0
-    var p int = 1
-    var i int = 0
-    while i < 16 {
-        var abit int = (a / p) % 2
-        var bbit int = (b / p) % 2
-        if abit == 1 || bbit == 1 {
-            r = r + p
-        }
-        p = p * 2
-        i = i + 1
-    }
-    return r
-}
-fn pxor16(a int, b int) int {
-    var r int = 0
-    var p int = 1
-    var i int = 0
-    while i < 16 {
-        var abit int = (a / p) % 2
-        var bbit int = (b / p) % 2
-        if abit != bbit {
-            r = r + p
-        }
-        p = p * 2
-        i = i + 1
+        if (a / p) % 2 == 1 && (b / p) % 2 == 1 { r = r + p }
+        p = p * 2; i = i + 1
     }
     return r
 }
 
-/// 二元运算分派——低肢（op: + - * / AND OR XOR XOR SHL SHR；% 走 MOD 键）。
-/// SHL/SHR 移位量 = b 值 % 32（Windows 同语义），肢倍增/折半循环迭代。
-fn pop_lo(op str, ahi int, alo int, bhi int, blo int) int {
-    if op == "+" {
-        return padd_lo(alo, blo)
+fn bit16_or(a int, b int) int {
+    var r int = 0; var p int = 1; var i int = 0
+    while i < 16 {
+        if (a / p) % 2 == 1 || (b / p) % 2 == 1 { r = r + p }
+        p = p * 2; i = i + 1
     }
-    if op == "-" {
-        return psub_lo(alo, blo)
-    }
-    if op == "*" {
-        return pmul_lo(ahi, alo, bhi, blo)
-    }
-    if op == "/" {
-        var q int = pdiv(ahi, alo, bhi, blo, 0)
-        if q < 0 {
-            return 0
-        }
-        return q
-    }
-    if op == "MOD" {
-        var q int = pdiv(ahi, alo, bhi, blo, 0)
-        if q < 0 {
-            return 0
-        }
-        return pmod_lo(ahi, alo, bhi, blo)
-    }
-    if op == "AND" {
-        return pand16(alo, blo)
-    }
-    if op == "OR" {
-        return por16(alo, blo)
-    }
-    if op == "XOR" {
-        return pxor16(alo, blo)
-    }
-    if op == "SHL" {
-        var k int = (bhi * 65536 + blo) % 32
-        var hi int = ahi
-        var lo int = alo
-        var i int = 0
-        while i < k {
-            var rl2 int = lo * 2
-            var c int = 0
-            if rl2 >= 65536 {
-                c = 1
-                rl2 = rl2 - 65536
-            }
-            var rh2 int = hi * 2 + c
-            if rh2 >= 65536 {
-                rh2 = rh2 - 65536
-            }
-            lo = rl2
-            hi = rh2
-            i = i + 1
-        }
-        return lo
-    }
-    if op == "SHR" {
-        var k int = (bhi * 65536 + blo) % 32
-        var hi int = ahi
-        var lo int = alo
-        var i int = 0
-        while i < k {
-            var lo_top int = 0
-            if hi % 2 == 1 {
-                lo_top = 32768
-            }
-            lo = lo / 2 + lo_top
-            hi = hi / 2
-            i = i + 1
-        }
-        return lo
-    }
-    return 0
+    return r
 }
 
-/// 二元运算分派——高肢（与 pop_lo 同参同 op；除法复算同循环取另一肢）。
-fn pop_hi(op str, ahi int, alo int, bhi int, blo int) int {
-    if op == "+" {
-        return padd_hi(ahi, bhi, alo, blo)
+fn bit16_xor(a int, b int) int {
+    var r int = 0; var p int = 1; var i int = 0
+    while i < 16 {
+        if (a / p) % 2 != (b / p) % 2 { r = r + p }
+        p = p * 2; i = i + 1
     }
-    if op == "-" {
-        return psub_hi(ahi, bhi, alo, blo)
-    }
-    if op == "*" {
-        return pmul_hi(ahi, alo, bhi, blo)
-    }
-    if op == "/" {
-        var q int = pdiv(ahi, alo, bhi, blo, 1)
-        if q < 0 {
-            return 0
-        }
-        return q
-    }
-    if op == "MOD" {
-        var q int = pdiv(ahi, alo, bhi, blo, 0)
-        if q < 0 {
-            return 0
-        }
-        return pmod_hi(ahi, alo, bhi, blo)
-    }
-    if op == "AND" {
-        return pand16(ahi, bhi)
-    }
-    if op == "OR" {
-        return por16(ahi, bhi)
-    }
-    if op == "XOR" {
-        return pxor16(ahi, bhi)
-    }
-    if op == "SHL" {
-        var k int = (bhi * 65536 + blo) % 32
-        var hi int = ahi
-        var lo int = alo
-        var i int = 0
-        while i < k {
-            var rl2 int = lo * 2
-            var c int = 0
-            if rl2 >= 65536 {
-                c = 1
-                rl2 = rl2 - 65536
-            }
-            var rh2 int = hi * 2 + c
-            if rh2 >= 65536 {
-                rh2 = rh2 - 65536
-            }
-            lo = rl2
-            hi = rh2
-            i = i + 1
-        }
-        return hi
-    }
-    if op == "SHR" {
-        var k int = (bhi * 65536 + blo) % 32
-        var hi int = ahi
-        var lo int = alo
-        var i int = 0
-        while i < k {
-            var lo_top int = 0
-            if hi % 2 == 1 {
-                lo_top = 32768
-            }
-            lo = lo / 2 + lo_top
-            hi = hi / 2
-            i = i + 1
-        }
-        return hi
-    }
-    return 0
+    return r
 }
 
-/// 32 位二进制恢复除法（MSB 先行 32 轮）。want_hi=0 返回商低肢、1 返回高肢；
-/// 除零约定返回 -1 哨兵（调用方先行判定并置错误，此为兜底）。余数可经
-/// prem 取（MOD 用）。
-fn pdiv(ahi int, alo int, bhi int, blo int, want_hi int) int {
-    if bhi == 0 && blo == 0 {
-        return -1
+/// Unsigned 64-bit >= comparison.
+fn u64_ge(a3 int, a2 int, a1 int, a0 int, b3 int, b2 int, b1 int, b0 int) bool {
+    if a3 != b3 { return a3 > b3 }
+    if a2 != b2 { return a2 > b2 }
+    if a1 != b1 { return a1 > b1 }
+    return a0 >= b0
+}
+
+/// Unsigned 64-bit restoring binary division. want_rem=false -> quotient, true -> remainder.
+fn p64_udivmod(a str, b str, want_rem bool) str {
+    var b3 int = p64_w(b, 3); var b2 int = p64_w(b, 2); var b1 int = p64_w(b, 1); var b0 int = p64_w(b, 0)
+    if b3 == 0 && b2 == 0 && b1 == 0 && b0 == 0 {
+        return p64_zero()
     }
-    var qh int = 0
-    var ql int = 0
-    var rh int = 0
-    var rl int = 0
-    var i int = 31
+    var q3 int = 0; var q2 int = 0; var q1 int = 0; var q0 int = 0
+    var r3 int = 0; var r2 int = 0; var r1 int = 0; var r0 int = 0
+    var i int = 63
     while i >= 0 {
-        // rem = rem << 1 | 被除数位 i（肢倍增，全程 < 2^17）
-        var rl2 int = rl * 2
-        var c1 int = 0
-        if rl2 >= 65536 {
-            c1 = 1
-            rl2 = rl2 - 65536
-        }
-        var rh2 int = rh * 2 + c1
-        var b32 int = 0
-        if rh2 >= 65536 {
-            b32 = 1
-            rh2 = rh2 - 65536
-        }
-        // 取被除数位 i
-        var bit int = 0
-        if i >= 16 {
-            var p int = 1
-            var j int = 0
-            while j < i - 16 {
-                p = p * 2
-                j = j + 1
-            }
-            bit = (ahi / p) % 2
-        } else {
-            var p int = 1
-            var j int = 0
-            while j < i {
-                p = p * 2
-                j = j + 1
-            }
-            bit = (alo / p) % 2
-        }
-        rl2 = rl2 + bit
-        if rl2 >= 65536 {
-            c1 = 1
-            rl2 = rl2 - 65536
-        } else {
-            c1 = 0
-        }
-        rh2 = rh2 + c1
-        if rh2 >= 65536 {
-            b32 = 1
-            rh2 = rh2 - 65536
-        }
-        rl = rl2
-        rh = rh2
-        // 若 rem >= divisor：减除数、商位 i 置 1
-        var ge int = 0
-        if b32 == 1 {
-            ge = 1
-        }
-        if rh > bhi {
-            ge = 1
-        }
-        if rh == bhi && rl >= blo {
-            ge = 1
-        }
-        if ge == 1 {
-            // 32 位减法（借位肢内消解；b32 位被减数侧恒容纳）
-            var dl int = rl - blo
-            if dl < 0 {
-                dl = dl + 65536
-            }
-            var db int = 0
-            if rl < blo {
-                db = 1
-            }
-            var dh int = rh - bhi - db
-            if dh < 0 {
-                dh = dh + 65536
-            }
-            rl = dl
-            rh = dh
-            if i >= 16 {
-                var p int = 1
-                var j int = 0
-                while j < i - 16 {
-                    p = p * 2
-                    j = j + 1
-                }
-                qh = qh + p
-            } else {
-                var p int = 1
-                var j int = 0
-                while j < i {
-                    p = p * 2
-                    j = j + 1
-                }
-                ql = ql + p
-            }
+        // Shift (r3,r2,r1,r0) left by 1, capturing bit 64 into r_top
+        var c0 int = r0 / 32768
+        var nr0 int = (r0 % 32768) * 2 + p64_get_bit(a, i)
+        var c1 int = r1 / 32768
+        var nr1 int = (r1 % 32768) * 2 + c0
+        var c2 int = r2 / 32768
+        var nr2 int = (r2 % 32768) * 2 + c1
+        var r_top int = r3 / 32768
+        var nr3 int = (r3 % 32768) * 2 + c2
+        r0 = nr0; r1 = nr1; r2 = nr2; r3 = nr3
+
+        var ge bool = r_top == 1 || u64_ge(r3, r2, r1, r0, b3, b2, b1, b0)
+        if ge {
+            var d0 int = r0 - b0; var br0 int = 0
+            if d0 < 0 { d0 = d0 + 65536; br0 = 1 }
+            var d1 int = r1 - b1 - br0; var br1 int = 0
+            if d1 < 0 { d1 = d1 + 65536; br1 = 1 }
+            var d2 int = r2 - b2 - br1; var br2 int = 0
+            if d2 < 0 { d2 = d2 + 65536; br2 = 1 }
+            var d3 int = r3 - b3 - br2
+            if d3 < 0 { d3 = d3 + 65536 }
+            r0 = d0; r1 = d1; r2 = d2; r3 = d3
+
+            var limb int = i / 16
+            var p int = pow2_small(i % 16)
+            if limb == 0 { q0 = q0 + p }
+            if limb == 1 { q1 = q1 + p }
+            if limb == 2 { q2 = q2 + p }
+            if limb == 3 { q3 = q3 + p }
         }
         i = i - 1
     }
-    if want_hi == 1 {
-        return qh
+    if want_rem {
+        return p64_pack(r3, r2, r1, r0)
     }
-    return ql
+    return p64_pack(q3, q2, q1, q0)
 }
 
-/// 32 位取余（rem = a - (a/b)*b；rem < 除数 < 2^32，双肢承载）。
-/// 商经 pdiv 双肢取得（< 2^32 表达式域），积经 pmul 回wrap——全部既有
-/// 纯函数组合，零新增循环。
-fn pmod_lo(ahi int, alo int, bhi int, blo int) int {
-    var qh int = pdiv(ahi, alo, bhi, blo, 1)
-    var ql int = pdiv(ahi, alo, bhi, blo, 0)
-    var prl int = pmul_lo(qh, ql, bhi, blo)
-    var prh int = pmul_hi(qh, ql, bhi, blo)
-    return psub_lo(alo, prl)
-}
-fn pmod_hi(ahi int, alo int, bhi int, blo int) int {
-    var qh int = pdiv(ahi, alo, bhi, blo, 1)
-    var ql int = pdiv(ahi, alo, bhi, blo, 0)
-    var prl int = pmul_lo(qh, ql, bhi, blo)
-    var prh int = pmul_hi(qh, ql, bhi, blo)
-    return psub_hi(ahi, prh, alo, prl)
+/// Shift left by 1 bit within `bits`, inserting `fill_lsb` (0 or 1) at bit 0.
+fn shl1(v str, bits int, fill_lsb int) str {
+    var w0 int = p64_w(v, 0); var w1 int = p64_w(v, 1); var w2 int = p64_w(v, 2); var w3 int = p64_w(v, 3)
+    var c0 int = w0 / 32768
+    var nw0 int = (w0 % 32768) * 2 + fill_lsb
+    var c1 int = w1 / 32768
+    var nw1 int = (w1 % 32768) * 2 + c0
+    var c2 int = w2 / 32768
+    var nw2 int = (w2 % 32768) * 2 + c1
+    var nw3 int = (w3 % 32768) * 2 + c2
+    return p64_mask(p64_pack(nw3, nw2, nw1, nw0), bits)
 }
 
-// ── 格式化（基底渲染）──
-
-/// 肢对 → base(2|8|10|16) 串。肢长除法：cur = r*65536 + limb < 2^20 安全。
-fn pfmt_limbs(hi int, lo int, base int) str {
-    if hi == 0 && lo == 0 {
-        return "0"
+/// Shift right by 1 bit within `bits`, inserting `fill_msb` (0 or 1) at bit (bits - 1).
+fn shr1(v str, bits int, fill_msb int) str {
+    var w0 int = p64_w(v, 0); var w1 int = p64_w(v, 1); var w2 int = p64_w(v, 2); var w3 int = p64_w(v, 3)
+    var nw0 int = w0 / 2 + (w1 % 2) * 32768
+    var nw1 int = w1 / 2 + (w2 % 2) * 32768
+    var nw2 int = w2 / 2 + (w3 % 2) * 32768
+    var nw3 int = w3 / 2
+    var res str = p64_mask(p64_pack(nw3, nw2, nw1, nw0), bits)
+    if fill_msb == 1 {
+        if p64_get_bit(res, bits - 1) == 0 {
+            res = p64_toggle_bit(res, bits - 1, bits)
+        }
     }
-    var out str = ""
-    var rh int = hi
-    var rl int = lo
-    var digits str = "0123456789ABCDEF"
-    while rh > 0 || rl > 0 {
-        var cur int = rh
-        var qh int = cur / base
-        var r int = cur % base
-        cur = r * 65536 + rl
-        var ql int = cur / base
-        r = cur % base
-        out = digits.slice(r, r + 1) + out
-        rh = qh
-        rl = ql
-    }
-    return out
+    return res
 }
 
-// ── computed 辅助（视图侧格式化入口，双端 computed 转译）──
-
-/// 当前展示值肢（输入中= pnum，否则 acc）。
-fn pcur(entering bool, n int, a int) int {
-    if entering {
-        return n
+/// Unified 64-bit binary operation dispatcher.
+/// ops: + - * / MOD AND OR XOR NAND NOR SHL SHR ASR ROL ROR
+pub fn p64_binop(op str, a_raw str, b_raw str, bits int, signed bool) str {
+    var a str = p64_mask(a_raw, bits)
+    var b str = p64_mask(b_raw, bits)
+    if op == "+" { return p64_add(a, b, bits) }
+    if op == "-" { return p64_sub(a, b, bits) }
+    if op == "*" { return p64_mul(a, b, bits) }
+    if op == "/" || op == "MOD" {
+        if p64_is_zero(b) { return p64_zero() }
+        var want_rem bool = op == "MOD"
+        if !signed {
+            return p64_mask(p64_udivmod(a, b, want_rem), bits)
+        }
+        var aneg bool = p64_is_neg(a, bits, true)
+        var bneg bool = p64_is_neg(b, bits, true)
+        var ua str = a
+        if aneg { ua = p64_neg(a, bits) }
+        var ub str = b
+        if bneg { ub = p64_neg(b, bits) }
+        var ures str = p64_mask(p64_udivmod(ua, ub, want_rem), bits)
+        if want_rem {
+            if aneg && !p64_is_zero(ures) { return p64_neg(ures, bits) }
+            return ures
+        }
+        if aneg != bneg && !p64_is_zero(ures) { return p64_neg(ures, bits) }
+        return ures
+    }
+    if op == "AND" {
+        return p64_mask(p64_pack(
+            bit16_and(p64_w(a, 3), p64_w(b, 3)),
+            bit16_and(p64_w(a, 2), p64_w(b, 2)),
+            bit16_and(p64_w(a, 1), p64_w(b, 1)),
+            bit16_and(p64_w(a, 0), p64_w(b, 0))
+        ), bits)
+    }
+    if op == "OR" {
+        return p64_mask(p64_pack(
+            bit16_or(p64_w(a, 3), p64_w(b, 3)),
+            bit16_or(p64_w(a, 2), p64_w(b, 2)),
+            bit16_or(p64_w(a, 1), p64_w(b, 1)),
+            bit16_or(p64_w(a, 0), p64_w(b, 0))
+        ), bits)
+    }
+    if op == "XOR" {
+        return p64_mask(p64_pack(
+            bit16_xor(p64_w(a, 3), p64_w(b, 3)),
+            bit16_xor(p64_w(a, 2), p64_w(b, 2)),
+            bit16_xor(p64_w(a, 1), p64_w(b, 1)),
+            bit16_xor(p64_w(a, 0), p64_w(b, 0))
+        ), bits)
+    }
+    if op == "NAND" {
+        return p64_not(p64_binop("AND", a, b, bits, false), bits)
+    }
+    if op == "NOR" {
+        return p64_not(p64_binop("OR", a, b, bits, false), bits)
+    }
+    if op == "SHL" || op == "SHR" || op == "ASR" || op == "ROL" || op == "ROR" {
+        var k int = p64_w(b, 0) % bits
+        var cur str = a
+        var i int = 0
+        while i < k {
+            if op == "SHL" {
+                cur = shl1(cur, bits, 0)
+            }
+            if op == "SHR" {
+                cur = shr1(cur, bits, 0)
+            }
+            if op == "ASR" {
+                var sign int = p64_get_bit(cur, bits - 1)
+                cur = shr1(cur, bits, sign)
+            }
+            if op == "ROL" {
+                var top int = p64_get_bit(cur, bits - 1)
+                cur = shl1(cur, bits, top)
+            }
+            if op == "ROR" {
+                var bot int = p64_get_bit(cur, 0)
+                cur = shr1(cur, bits, bot)
+            }
+            i = i + 1
+        }
+        return cur
     }
     return a
 }
 
-/// 当前值按基底名格式化（pbig / phex / pdec / poct / pbin computed 共用）。
-fn pcur_fmt(entering bool, nh int, nl int, ah int, al int, base str) str {
-    var b int = 10
-    if base == "HEX" {
-        b = 16
-    }
-    if base == "OCT" {
-        b = 8
-    }
-    if base == "BIN" {
-        b = 2
-    }
-    var hi int = pcur(entering, nh, ah)
-    var lo int = pcur(entering, nl, al)
-    return pfmt_limbs(hi, lo, b)
+/// Backspace one digit in current base (integer divide by radix).
+pub fn p64_backspace(v str, base str, bits int, signed bool) str {
+    var r int = p64_base_radix(base)
+    return p64_binop("/", v, p64_pack(0, 0, 0, r), bits, signed && base == "DEC")
 }
 
-/// 等式行（pop 非空时 "A op B =" 形态，当前基底渲染；空 op → 空串）。
-fn pline_calc(pop str, ah int, al int, nh int, nl int, base str) str {
+// ── Formatting (Grouped & Raw) ──
+
+fn fmt_u64_raw(v str, radix int) str {
+    var r3 int = p64_w(v, 3); var r2 int = p64_w(v, 2); var r1 int = p64_w(v, 1); var r0 int = p64_w(v, 0)
+    if r3 == 0 && r2 == 0 && r1 == 0 && r0 == 0 {
+        return "0"
+    }
+    var digits str = "0123456789ABCDEF"
+    var out str = ""
+    while r3 > 0 || r2 > 0 || r1 > 0 || r0 > 0 {
+        var cur int = r3
+        var q3 int = cur / radix; var rem int = cur % radix
+        cur = rem * 65536 + r2
+        var q2 int = cur / radix; rem = cur % radix
+        cur = rem * 65536 + r1
+        var q1 int = cur / radix; rem = cur % radix
+        cur = rem * 65536 + r0
+        var q0 int = cur / radix; rem = cur % radix
+        out = digits.slice(rem, rem + 1) + out
+        r3 = q3; r2 = q2; r1 = q1; r0 = q0
+    }
+    return out
+}
+
+fn group_str(s str, step int, sep str) str {
+    var n int = s.len()
+    if n <= step {
+        return s
+    }
+    var out str = ""
+    var i int = 0
+    while i < n {
+        var rem int = n - i
+        if i > 0 && rem % step == 0 {
+            out = out + sep
+        }
+        out = out + s.slice(i, i + 1)
+        i = i + 1
+    }
+    return out
+}
+
+pub fn p64_fmt(v_raw str, base str, bits int, signed bool, grouped bool) str {
+    var v str = p64_mask(v_raw, bits)
+    var radix int = p64_base_radix(base)
+    if base == "DEC" && signed && p64_is_neg(v, bits, true) {
+        var mag str = fmt_u64_raw(p64_neg(v, bits), 10)
+        if grouped {
+            return "-" + group_str(mag, 3, ",")
+        }
+        return "-" + mag
+    }
+    var raw str = fmt_u64_raw(v, radix)
+    if !grouped {
+        return raw
+    }
+    if base == "DEC" {
+        return group_str(raw, 3, ",")
+    }
+    if base == "HEX" {
+        return group_str(raw, 4, " ")
+    }
+    if base == "OCT" {
+        return group_str(raw, 3, " ")
+    }
+    // BIN: pad to 4-bit nibble multiple for readability
+    var pad int = (4 - (raw.len() % 4)) % 4
+    var p int = 0
+    var padded str = raw
+    while p < pad {
+        padded = "0" + padded
+        p = p + 1
+    }
+    return group_str(padded, 4, " ")
+}
+
+pub fn p64_copy_str(v str, base str, bits int, signed bool, with_prefix bool) str {
+    var raw str = p64_fmt(v, base, bits, signed, false)
+    if !with_prefix {
+        return raw
+    }
+    if base == "HEX" { return "0x" + raw }
+    if base == "BIN" { return "0b" + raw }
+    if base == "OCT" { return "0o" + raw }
+    return raw
+}
+
+pub fn p64_cur_val(entering bool, pnum str, pacc str) str {
+    if entering {
+        return pnum
+    }
+    return pacc
+}
+
+pub fn p64_line_calc(pop str, pacc str, pnum str, base str, bits int, signed bool) str {
     if pop == "" {
         return ""
     }
-    var b int = 10
-    if base == "HEX" {
-        b = 16
+    return p64_fmt(pacc, base, bits, signed, true) + " " + pop + " " + p64_fmt(pnum, base, bits, signed, true) + " ="
+}
+
+// ── Programmer Data Decoders (ASCII / IPv4 / Size / Bit Labels) ──
+
+fn ascii_byte(b int) str {
+    if b == 0 { return "" }
+    if b == 9 { return "\\t" }
+    if b == 10 { return "\\n" }
+    if b == 13 { return "\\r" }
+    if b == 27 { return "ESC" }
+    if b == 32 { return " " }
+    if b < 32 || b > 126 { return "." }
+    var tbl str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+    return tbl.slice(b - 32, b - 31)
+}
+
+/// Decode active bytes (MSB-first non-zero bytes) into readable ASCII preview.
+pub fn p64_ascii(v_raw str, bits int) str {
+    var v str = p64_mask(v_raw, bits)
+    if p64_is_zero(v) {
+        return "NUL"
     }
-    if base == "OCT" {
-        b = 8
+    var nbytes int = bits / 8
+    var out str = ""
+    var started bool = false
+    var k int = nbytes - 1
+    while k >= 0 {
+        var limb int = k / 2
+        var w int = p64_w(v, limb)
+        var bv int = w % 256
+        if k % 2 == 1 {
+            bv = w / 256
+        }
+        if bv != 0 || started {
+            started = true
+            out = out + ascii_byte(bv)
+        }
+        k = k - 1
     }
-    if base == "BIN" {
-        b = 2
+    if out == "" {
+        return "NUL"
     }
-    return pfmt_limbs(ah, al, b) + " " + pop + " " + pfmt_limbs(nh, nl, b) + " ="
+    return "'" + out + "'"
+}
+
+/// Low 32 bits decoded as dotted IPv4 address (network byte order).
+pub fn p64_ipv4(v str) str {
+    var w0 int = p64_w(v, 0)
+    var w1 int = p64_w(v, 1)
+    var o3 int = w1 / 256
+    var o2 int = w1 % 256
+    var o1 int = w0 / 256
+    var o0 int = w0 % 256
+    return o3.to_string() + "." + o2.to_string() + "." + o1.to_string() + "." + o0.to_string()
+}
+
+/// Human-readable binary size hint (B / KiB / MiB / GiB).
+pub fn p64_size_hint(v_raw str, bits int) str {
+    var v str = p64_mask(v_raw, bits)
+    var w3 int = p64_w(v, 3); var w2 int = p64_w(v, 2); var w1 int = p64_w(v, 1); var w0 int = p64_w(v, 0)
+    if w3 > 0 || w2 > 0 {
+        // >= 4 GiB
+        var gib str = p64_udivmod(v, p64_pack(0, 0, 16384, 0), false)
+        return fmt_u64_raw(gib, 10) + " GiB"
+    }
+    if w1 >= 16 {
+        // >= 1 MiB (16 * 65536 = 1048576)
+        var mib int = w1 / 16
+        return mib.to_string() + " MiB"
+    }
+    if w1 > 0 || w0 >= 1024 {
+        var kib int = w1 * 64 + w0 / 1024
+        return kib.to_string() + " KiB"
+    }
+    return w0.to_string() + " B"
+}
+
+pub fn p64_decode_bar(v_raw str, bits int) str {
+    var v str = p64_mask(v_raw, bits)
+    var pop int = p64_popcnt(v, bits)
+    var asc str = p64_ascii(v, bits)
+    var ip str = p64_ipv4(v)
+    var sz str = p64_size_hint(v, bits)
+    return "ASCII " + asc + " · IPv4 " + ip + " · " + sz + " · bits:" + pop.to_string()
+}
+
+pub fn p64_bit_str(v str, bit_idx int) str {
+    if p64_get_bit(v, bit_idx) == 1 {
+        return "1"
+    }
+    return "0"
+}
+
+// ── 64-bit Mixed-Radix Bitwise Expression Evaluator ──
+// Supports 0xHEX, 0bBIN, 0oOCT, default-base literals, (), ~, unary -, +, -, *, /, %, <<, >>, &, ^, |.
+
+fn pe_is_err(r str) bool {
+    return r.len() >= 4 && r.slice(0, 4) == "ERR:"
+}
+
+fn pe_pipe(r str) int {
+    var i int = 0
+    var n int = r.len()
+    while i < n {
+        if r.slice(i, i + 1) == "|" { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+fn pe_pos(r str) int {
+    var p int = pe_pipe(r)
+    if p < 0 { return 0 }
+    return parse_u16(r.slice(0, p))
+}
+
+fn pe_val(r str) str {
+    var p int = pe_pipe(r)
+    if p < 0 { return p64_zero() }
+    return r.slice(p + 1, r.len())
+}
+
+fn pe_ok(pos int, v str) str {
+    return pos.to_string() + "|" + v
+}
+
+fn pe_skip_ws(s str, pos int) int {
+    var i int = pos
+    var n int = s.len()
+    while i < n && (s.slice(i, i + 1) == " " || s.slice(i, i + 1) == "\t" || s.slice(i, i + 1) == "_") {
+        i = i + 1
+    }
+    return i
+}
+
+fn pe_primary(s str, pos int, def_radix int, bits int, signed bool) str {
+    var i int = pe_skip_ws(s, pos)
+    var n int = s.len()
+    if i >= n { return "ERR:SYNTAX" }
+    var ch str = s.slice(i, i + 1)
+    if ch == "(" {
+        var inner str = pe_bitor(s, i + 1, def_radix, bits, signed)
+        if pe_is_err(inner) { return inner }
+        var p2 int = pe_skip_ws(s, pe_pos(inner))
+        if p2 >= n || s.slice(p2, p2 + 1) != ")" { return "ERR:SYNTAX" }
+        return pe_ok(p2 + 1, pe_val(inner))
+    }
+    // Literal with optional 0x / 0b / 0o prefix
+    var radix int = def_radix
+    var j int = i
+    if i + 2 <= n && s.slice(i, i + 1) == "0" {
+        var pfx str = s.slice(i + 1, i + 2)
+        if pfx == "x" || pfx == "X" { radix = 16; j = i + 2 }
+        if pfx == "b" || pfx == "B" { radix = 2; j = i + 2 }
+        if pfx == "o" || pfx == "O" { radix = 8; j = i + 2 }
+    }
+    var val str = p64_zero()
+    var count int = 0
+    while j < n {
+        var c str = s.slice(j, j + 1)
+        if c == "_" {
+            j = j + 1
+        } else {
+            var d int = pdigit_val(c, radix)
+            if d >= 0 {
+                val = p64_push_digit(val, radix, d, bits)
+                count = count + 1
+                j = j + 1
+            } else {
+                break
+            }
+        }
+    }
+    if count == 0 { return "ERR:SYNTAX" }
+    return pe_ok(j, val)
+}
+
+fn pe_unary(s str, pos int, def_radix int, bits int, signed bool) str {
+    var i int = pe_skip_ws(s, pos)
+    if i >= s.len() { return "ERR:SYNTAX" }
+    var ch str = s.slice(i, i + 1)
+    if ch == "~" {
+        var r str = pe_unary(s, i + 1, def_radix, bits, signed)
+        if pe_is_err(r) { return r }
+        return pe_ok(pe_pos(r), p64_not(pe_val(r), bits))
+    }
+    if ch == "-" {
+        var r str = pe_unary(s, i + 1, def_radix, bits, signed)
+        if pe_is_err(r) { return r }
+        return pe_ok(pe_pos(r), p64_neg(pe_val(r), bits))
+    }
+    if ch == "+" {
+        return pe_unary(s, i + 1, def_radix, bits, signed)
+    }
+    return pe_primary(s, i, def_radix, bits, signed)
+}
+
+fn pe_mul(s str, pos int, def_radix int, bits int, signed bool) str {
+    var left str = pe_unary(s, pos, def_radix, bits, signed)
+    if pe_is_err(left) { return left }
+    var acc str = pe_val(left)
+    var p int = pe_pos(left)
+    while true {
+        var p2 int = pe_skip_ws(s, p)
+        if p2 >= s.len() { break }
+        var c str = s.slice(p2, p2 + 1)
+        if c == "*" || c == "/" || c == "%" {
+            var rhs str = pe_unary(s, p2 + 1, def_radix, bits, signed)
+            if pe_is_err(rhs) { return rhs }
+            var rv str = pe_val(rhs)
+            if (c == "/" || c == "%") && p64_is_zero(rv) { return "ERR:DIV0" }
+            var op str = c
+            if c == "%" { op = "MOD" }
+            acc = p64_binop(op, acc, rv, bits, signed)
+            p = pe_pos(rhs)
+        } else {
+            break
+        }
+    }
+    return pe_ok(p, acc)
+}
+
+fn pe_add(s str, pos int, def_radix int, bits int, signed bool) str {
+    var left str = pe_mul(s, pos, def_radix, bits, signed)
+    if pe_is_err(left) { return left }
+    var acc str = pe_val(left)
+    var p int = pe_pos(left)
+    while true {
+        var p2 int = pe_skip_ws(s, p)
+        if p2 >= s.len() { break }
+        var c str = s.slice(p2, p2 + 1)
+        if c == "+" || c == "-" {
+            var rhs str = pe_mul(s, p2 + 1, def_radix, bits, signed)
+            if pe_is_err(rhs) { return rhs }
+            acc = p64_binop(c, acc, pe_val(rhs), bits, signed)
+            p = pe_pos(rhs)
+        } else {
+            break
+        }
+    }
+    return pe_ok(p, acc)
+}
+
+fn pe_shift(s str, pos int, def_radix int, bits int, signed bool) str {
+    var left str = pe_add(s, pos, def_radix, bits, signed)
+    if pe_is_err(left) { return left }
+    var acc str = pe_val(left)
+    var p int = pe_pos(left)
+    while true {
+        var p2 int = pe_skip_ws(s, p)
+        if p2 + 2 > s.len() { break }
+        var two str = s.slice(p2, p2 + 2)
+        if two == "<<" || two == ">>" {
+            var rhs str = pe_add(s, p2 + 2, def_radix, bits, signed)
+            if pe_is_err(rhs) { return rhs }
+            var op str = "SHL"
+            if two == ">>" {
+                if signed { op = "ASR" } else { op = "SHR" }
+            }
+            acc = p64_binop(op, acc, pe_val(rhs), bits, signed)
+            p = pe_pos(rhs)
+        } else {
+            break
+        }
+    }
+    return pe_ok(p, acc)
+}
+
+fn pe_bitand(s str, pos int, def_radix int, bits int, signed bool) str {
+    var left str = pe_shift(s, pos, def_radix, bits, signed)
+    if pe_is_err(left) { return left }
+    var acc str = pe_val(left)
+    var p int = pe_pos(left)
+    while true {
+        var p2 int = pe_skip_ws(s, p)
+        if p2 >= s.len() { break }
+        if s.slice(p2, p2 + 1) == "&" {
+            var rhs str = pe_shift(s, p2 + 1, def_radix, bits, signed)
+            if pe_is_err(rhs) { return rhs }
+            acc = p64_binop("AND", acc, pe_val(rhs), bits, signed)
+            p = pe_pos(rhs)
+        } else {
+            break
+        }
+    }
+    return pe_ok(p, acc)
+}
+
+fn pe_bitxor(s str, pos int, def_radix int, bits int, signed bool) str {
+    var left str = pe_bitand(s, pos, def_radix, bits, signed)
+    if pe_is_err(left) { return left }
+    var acc str = pe_val(left)
+    var p int = pe_pos(left)
+    while true {
+        var p2 int = pe_skip_ws(s, p)
+        if p2 >= s.len() { break }
+        if s.slice(p2, p2 + 1) == "^" {
+            var rhs str = pe_bitand(s, p2 + 1, def_radix, bits, signed)
+            if pe_is_err(rhs) { return rhs }
+            acc = p64_binop("XOR", acc, pe_val(rhs), bits, signed)
+            p = pe_pos(rhs)
+        } else {
+            break
+        }
+    }
+    return pe_ok(p, acc)
+}
+
+fn pe_bitor(s str, pos int, def_radix int, bits int, signed bool) str {
+    var left str = pe_bitxor(s, pos, def_radix, bits, signed)
+    if pe_is_err(left) { return left }
+    var acc str = pe_val(left)
+    var p int = pe_pos(left)
+    while true {
+        var p2 int = pe_skip_ws(s, p)
+        if p2 >= s.len() { break }
+        if s.slice(p2, p2 + 1) == "|" {
+            var rhs str = pe_bitxor(s, p2 + 1, def_radix, bits, signed)
+            if pe_is_err(rhs) { return rhs }
+            acc = p64_binop("OR", acc, pe_val(rhs), bits, signed)
+            p = pe_pos(rhs)
+        } else {
+            break
+        }
+    }
+    return pe_ok(p, acc)
+}
+
+/// Evaluate mixed-radix 64-bit bitwise expression. Returns "OK:<packed>" or "ERR:DIV0|SYNTAX".
+pub fn p64_eval_expr(expr str, base str, bits int, signed bool) str {
+    var start int = pe_skip_ws(expr, 0)
+    if start >= expr.len() { return "ERR:SYNTAX" }
+    var r str = pe_bitor(expr, start, p64_base_radix(base), bits, signed)
+    if pe_is_err(r) { return r }
+    var end_p int = pe_skip_ws(expr, pe_pos(r))
+    if end_p != expr.len() { return "ERR:SYNTAX" }
+    return "OK:" + p64_mask(pe_val(r), bits)
+}
+
+pub fn p64_eval_is_ok(r str) bool {
+    return r.len() >= 3 && r.slice(0, 3) == "OK:"
+}
+
+pub fn p64_eval_val(r str) str {
+    if r.len() >= 3 { return r.slice(3, r.len()) }
+    return p64_zero()
 }
