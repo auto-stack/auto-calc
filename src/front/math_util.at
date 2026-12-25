@@ -1,0 +1,630 @@
+// math_util.at — Pure Auto floating-point parsing & elementary/transcendental math library.
+// Works identically across ACE AV (f32), A2R, and Vue TS (f64) without stdlib gaps.
+
+pub fn m_pi() float { return 3.141592653589793 }
+pub fn m_e() float { return 2.718281828459045 }
+pub fn m_ln2() float { return 0.6931471805599453 }
+pub fn m_ln10() float { return 2.302585092994046 }
+
+pub fn m_abs(x float) float {
+    if x < 0.0 {
+        return 0.0 - x
+    }
+    return x
+}
+
+pub fn m_is_nan(x float) bool {
+    return x != x
+}
+
+pub fn m_is_bad(x float) bool {
+    if x != x {
+        return true
+    }
+    var lim float = 1000000000000.0 * 1000000000000.0 * 1000000000000.0 * 10.0
+    if x > lim || x < (0.0 - lim) {
+        return true
+    }
+    return false
+}
+
+/// Convert small non-negative integer digit char to float; returns -1.0 if not a digit.
+pub fn m_digit_f(ch str) float {
+    if ch == "0" { return 0.0 }
+    if ch == "1" { return 1.0 }
+    if ch == "2" { return 2.0 }
+    if ch == "3" { return 3.0 }
+    if ch == "4" { return 4.0 }
+    if ch == "5" { return 5.0 }
+    if ch == "6" { return 6.0 }
+    if ch == "7" { return 7.0 }
+    if ch == "8" { return 8.0 }
+    if ch == "9" { return 9.0 }
+    return -1.0
+}
+
+pub fn m_digit_i(ch str) int {
+    if ch == "0" { return 0 }
+    if ch == "1" { return 1 }
+    if ch == "2" { return 2 }
+    if ch == "3" { return 3 }
+    if ch == "4" { return 4 }
+    if ch == "5" { return 5 }
+    if ch == "6" { return 6 }
+    if ch == "7" { return 7 }
+    if ch == "8" { return 8 }
+    if ch == "9" { return 9 }
+    return -1
+}
+
+pub fn m_int_to_float(n int) float {
+    if n == 0 {
+        return 0.0
+    }
+    var neg bool = false
+    var k int = n
+    if k < 0 {
+        neg = true
+        k = 0 - k
+    }
+    var acc float = 0.0
+    var base float = 1.0
+    while k > 0 {
+        var d int = k % 10
+        var df float = 0.0
+        if d == 1 { df = 1.0 }
+        if d == 2 { df = 2.0 }
+        if d == 3 { df = 3.0 }
+        if d == 4 { df = 4.0 }
+        if d == 5 { df = 5.0 }
+        if d == 6 { df = 6.0 }
+        if d == 7 { df = 7.0 }
+        if d == 8 { df = 8.0 }
+        if d == 9 { df = 9.0 }
+        acc = acc + df * base
+        base = base * 10.0
+        k = k / 10
+    }
+    if neg {
+        return 0.0 - acc
+    }
+    return acc
+}
+
+/// Pure float parser supporting sign, decimals, and scientific notation (e.g. 1.5e-6).
+/// Never overflows i32 on long numbers.
+pub fn m_parse_num(s str) float {
+    var n int = s.len()
+    if n == 0 {
+        return 0.0
+    }
+    var i int = 0
+    var neg bool = false
+    if s.slice(0, 1) == "-" {
+        neg = true
+        i = 1
+    } else {
+        if s.slice(0, 1) == "+" {
+            i = 1
+        }
+    }
+    var val float = 0.0
+    var in_frac bool = false
+    var frac_scale float = 0.1
+    while i < n {
+        var c str = s.slice(i, i + 1)
+        if c == "e" || c == "E" {
+            i = i + 1
+            break
+        }
+        if c == "." {
+            in_frac = true
+            i = i + 1
+        } else {
+            var d float = m_digit_f(c)
+            if d >= 0.0 {
+                if in_frac {
+                    val = val + d * frac_scale
+                    frac_scale = frac_scale * 0.1
+                } else {
+                    val = val * 10.0 + d
+                }
+            }
+            i = i + 1
+        }
+    }
+    // Optional exponent part
+    if i < n {
+        var exp_neg bool = false
+        var c0 str = s.slice(i, i + 1)
+        if c0 == "-" {
+            exp_neg = true
+            i = i + 1
+        } else {
+            if c0 == "+" {
+                i = i + 1
+            }
+        }
+        var exp_val int = 0
+        while i < n {
+            var di int = m_digit_i(s.slice(i, i + 1))
+            if di >= 0 {
+                if exp_val < 1000 {
+                    exp_val = exp_val * 10 + di
+                }
+            }
+            i = i + 1
+        }
+        var k int = 0
+        if exp_neg {
+            while k < exp_val && k < 45 {
+                val = val * 0.1
+                k = k + 1
+            }
+        } else {
+            while k < exp_val && k < 45 {
+                val = val * 10.0
+                k = k + 1
+            }
+        }
+    }
+    if neg {
+        return 0.0 - val
+    }
+    return val
+}
+
+pub fn m_parse_int(s str) int {
+    var n int = s.len()
+    var i int = 0
+    var neg bool = false
+    if n > 0 && s.slice(0, 1) == "-" {
+        neg = true
+        i = 1
+    }
+    var acc int = 0
+    while i < n {
+        var d int = m_digit_i(s.slice(i, i + 1))
+        if d >= 0 {
+            acc = acc * 10 + d
+        }
+        i = i + 1
+    }
+    if neg {
+        return 0 - acc
+    }
+    return acc
+}
+
+pub fn m_floor(x float) float {
+    return math.floor(x)
+}
+
+pub fn m_ceil(x float) float {
+    var f float = math.floor(x)
+    if x > f {
+        return f + 1.0
+    }
+    return f
+}
+
+pub fn m_trunc(x float) float {
+    if x < 0.0 {
+        return 0.0 - math.floor(0.0 - x)
+    }
+    return math.floor(x)
+}
+
+pub fn m_mod(a float, b float) float {
+    var q float = m_trunc(a / b)
+    return a - b * q
+}
+
+pub fn m_is_int(x float) bool {
+    var t float = m_trunc(x)
+    return m_abs(x - t) < 0.000001
+}
+
+/// Square root via binary normalization + Newton-Raphson (exact for f32 & f64).
+pub fn m_sqrt(x float) float {
+    if x == 0.0 {
+        return 0.0
+    }
+    var v float = x
+    var scale float = 1.0
+    while v >= 4.0 {
+        v = v * 0.25
+        scale = scale * 2.0
+    }
+    while v < 0.25 {
+        v = v * 4.0
+        scale = scale * 0.5
+    }
+    var g float = (v + 1.0) * 0.5
+    var i int = 0
+    while i < 10 {
+        g = (g + v / g) * 0.5
+        i = i + 1
+    }
+    return g * scale
+}
+
+/// Cube root supporting negative inputs (cbrt(-27) = -3).
+pub fn m_cbrt(x float) float {
+    if x == 0.0 {
+        return 0.0
+    }
+    var neg bool = false
+    var v float = x
+    if v < 0.0 {
+        neg = true
+        v = 0.0 - v
+    }
+    var scale float = 1.0
+    while v >= 8.0 {
+        v = v * 0.125
+        scale = scale * 2.0
+    }
+    while v < 0.125 {
+        v = v * 8.0
+        scale = scale * 0.5
+    }
+    var g float = v
+    if g < 0.5 {
+        g = 0.5
+    }
+    var i int = 0
+    while i < 12 {
+        g = (2.0 * g + v / (g * g)) / 3.0
+        i = i + 1
+    }
+    var r float = g * scale
+    if neg {
+        return 0.0 - r
+    }
+    return r
+}
+
+/// Exponential e^x via range reduction x = k*ln(2) + r, |r| <= ln(2)/2.
+pub fn m_exp(x float) float {
+    if x > 85.0 {
+        return 1000000000000.0 * 1000000000000.0 * 1000000000000.0 * 100.0
+    }
+    if x < -85.0 {
+        return 0.0
+    }
+    var ln2 float = m_ln2()
+    var kf float = math.floor(x / ln2 + 0.5)
+    var r float = x - kf * ln2
+    // Taylor series for e^r
+    var sum float = 1.0
+    var term float = 1.0
+    var i int = 1
+    while i <= 16 {
+        term = term * r / m_int_to_float(i)
+        sum = sum + term
+        i = i + 1
+    }
+    // Scale by 2^k
+    var res float = sum
+    if kf > 0.0 {
+        var c float = 0.0
+        while c < kf {
+            res = res * 2.0
+            c = c + 1.0
+        }
+    } else {
+        var c float = 0.0
+        var target float = 0.0 - kf
+        while c < target {
+            res = res * 0.5
+            c = c + 1.0
+        }
+    }
+    return res
+}
+
+/// Natural logarithm ln(x) for x > 0 via binary normalization to [sqrt(0.5), sqrt(2)].
+pub fn m_ln(x float) float {
+    var v float = x
+    var k float = 0.0
+    while v >= 1.4142135623730951 {
+        v = v * 0.5
+        k = k + 1.0
+    }
+    while v < 0.7071067811865476 {
+        v = v * 2.0
+        k = k - 1.0
+    }
+    var y float = (v - 1.0) / (v + 1.0)
+    var y2 float = y * y
+    var sum float = 0.0
+    var term float = y
+    var denom float = 1.0
+    var i int = 0
+    while i < 12 {
+        sum = sum + term / denom
+        term = term * y2
+        denom = denom + 2.0
+        i = i + 1
+    }
+    return 2.0 * sum + k * m_ln2()
+}
+
+pub fn m_log10(x float) float {
+    return m_ln(x) / m_ln10()
+}
+
+pub fn m_log2(x float) float {
+    return m_ln(x) / m_ln2()
+}
+
+/// Power a^b: exact fast integer power (supports negative bases) + exp(b*ln(a)) for fractional exponents.
+/// Caller validates domain (a < 0 with non-integer b -> DOMAIN; a == 0 && b < 0 -> DIV0).
+pub fn m_pow(a float, b float) float {
+    if b == 0.0 {
+        return 1.0
+    }
+    if a == 0.0 {
+        return 0.0
+    }
+    if m_is_int(b) && m_abs(b) <= 1000.0 {
+        var neg_exp bool = false
+        var e float = m_trunc(b)
+        if e < 0.0 {
+            neg_exp = true
+            e = 0.0 - e
+        }
+        var res float = 1.0
+        var base float = a
+        var k float = e
+        while k >= 1.0 {
+            var half float = math.floor(k * 0.5)
+            if k - half * 2.0 >= 0.5 {
+                res = res * base
+            }
+            base = base * base
+            k = half
+        }
+        if neg_exp {
+            return 1.0 / res
+        }
+        return res
+    }
+    return m_exp(b * m_ln(a))
+}
+
+/// Angle conversions: ang = "DEG" | "RAD" | "GRAD".
+pub fn m_to_rad(x float, ang str) float {
+    if ang == "DEG" {
+        return x * m_pi() / 180.0
+    }
+    if ang == "GRAD" {
+        return x * m_pi() / 200.0
+    }
+    return x
+}
+
+pub fn m_from_rad(x float, ang str) float {
+    if ang == "DEG" {
+        return x * 180.0 / m_pi()
+    }
+    if ang == "GRAD" {
+        return x * 200.0 / m_pi()
+    }
+    return x
+}
+
+fn reduce_rad(x float) float {
+    var two_pi float = 6.283185307179586
+    var q float = math.floor((x + m_pi()) / two_pi)
+    return x - q * two_pi
+}
+
+fn sin_core(r float) float {
+    var x float = r
+    var pi float = m_pi()
+    var half_pi float = 1.5707963267948966
+    if x > half_pi {
+        x = pi - x
+    }
+    if x < 0.0 - half_pi {
+        x = (0.0 - pi) - x
+    }
+    var x2 float = x * x
+    var sum float = x
+    var term float = x
+    var i int = 1
+    while i <= 8 {
+        var d1 float = m_int_to_float(2 * i)
+        var d2 float = m_int_to_float(2 * i + 1)
+        term = (0.0 - term) * x2 / (d1 * d2)
+        sum = sum + term
+        i = i + 1
+    }
+    return sum
+}
+
+fn cos_core(r float) float {
+    var x float = r
+    var pi float = m_pi()
+    var half_pi float = 1.5707963267948966
+    var flip float = 1.0
+    if x > half_pi {
+        x = pi - x
+        flip = -1.0
+    }
+    if x < 0.0 - half_pi {
+        x = (0.0 - pi) - x
+        flip = -1.0
+    }
+    var x2 float = x * x
+    var sum float = 1.0
+    var term float = 1.0
+    var i int = 1
+    while i <= 8 {
+        var d1 float = m_int_to_float(2 * i - 1)
+        var d2 float = m_int_to_float(2 * i)
+        term = (0.0 - term) * x2 / (d1 * d2)
+        sum = sum + term
+        i = i + 1
+    }
+    return flip * sum
+}
+
+pub fn m_sin(x float, ang str) float {
+    if ang == "DEG" {
+        var r float = m_mod(x, 360.0)
+        if r < 0.0 {
+            r = r + 360.0
+        }
+        if m_abs(r) < 0.000001 || m_abs(r - 180.0) < 0.000001 || m_abs(r - 360.0) < 0.000001 {
+            return 0.0
+        }
+        if m_abs(r - 90.0) < 0.000001 {
+            return 1.0
+        }
+        if m_abs(r - 270.0) < 0.000001 {
+            return -1.0
+        }
+        return sin_core(reduce_rad(r * m_pi() / 180.0))
+    }
+    return sin_core(reduce_rad(m_to_rad(x, ang)))
+}
+
+pub fn m_cos(x float, ang str) float {
+    if ang == "DEG" {
+        var r float = m_mod(x, 360.0)
+        if r < 0.0 {
+            r = r + 360.0
+        }
+        if m_abs(r - 90.0) < 0.000001 || m_abs(r - 270.0) < 0.000001 {
+            return 0.0
+        }
+        if m_abs(r) < 0.000001 || m_abs(r - 360.0) < 0.000001 {
+            return 1.0
+        }
+        if m_abs(r - 180.0) < 0.000001 {
+            return -1.0
+        }
+        return cos_core(reduce_rad(r * m_pi() / 180.0))
+    }
+    return cos_core(reduce_rad(m_to_rad(x, ang)))
+}
+
+/// Returns true if tan(x) is at an asymptote (e.g. 90°, 270°).
+pub fn m_tan_singular(x float, ang str) bool {
+    var c float = m_cos(x, ang)
+    return m_abs(c) < 0.0000005
+}
+
+pub fn m_tan(x float, ang str) float {
+    return m_sin(x, ang) / m_cos(x, ang)
+}
+
+fn atan_unit(x float) float {
+    // Reduce to |x| <= tan(pi/8) = 0.4142135623730951
+    var v float = x
+    var offset float = 0.0
+    if v > 0.4142135623730951 {
+        v = (v - 1.0) / (v + 1.0)
+        offset = 0.7853981633974483
+    }
+    var v2 float = v * v
+    var sum float = 0.0
+    var term float = v
+    var denom float = 1.0
+    var i int = 0
+    while i < 12 {
+        sum = sum + term / denom
+        term = (0.0 - term) * v2
+        denom = denom + 2.0
+        i = i + 1
+    }
+    return offset + sum
+}
+
+pub fn m_atan(x float, ang str) float {
+    var neg bool = false
+    var v float = x
+    if v < 0.0 {
+        neg = true
+        v = 0.0 - v
+    }
+    var r float = 0.0
+    if v > 1.0 {
+        r = 1.5707963267948966 - atan_unit(1.0 / v)
+    } else {
+        r = atan_unit(v)
+    }
+    if neg {
+        r = 0.0 - r
+    }
+    return m_from_rad(r, ang)
+}
+
+pub fn m_asin(x float, ang str) float {
+    if x >= 1.0 {
+        return m_from_rad(1.5707963267948966, ang)
+    }
+    if x <= -1.0 {
+        return m_from_rad(-1.5707963267948966, ang)
+    }
+    var d float = m_sqrt(1.0 - x * x)
+    return m_atan(x / d, ang)
+}
+
+pub fn m_acos(x float, ang str) float {
+    var a float = m_asin(x, "RAD")
+    return m_from_rad(1.5707963267948966 - a, ang)
+}
+
+pub fn m_sinh(x float) float {
+    var ep float = m_exp(x)
+    var em float = m_exp(0.0 - x)
+    return (ep - em) * 0.5
+}
+
+pub fn m_cosh(x float) float {
+    var ep float = m_exp(x)
+    var em float = m_exp(0.0 - x)
+    return (ep + em) * 0.5
+}
+
+pub fn m_tanh(x float) float {
+    if x > 15.0 {
+        return 1.0
+    }
+    if x < -15.0 {
+        return -1.0
+    }
+    var e2 float = m_exp(2.0 * x)
+    return (e2 - 1.0) / (e2 + 1.0)
+}
+
+pub fn m_asinh(x float) float {
+    if x < 0.0 {
+        return 0.0 - m_ln((0.0 - x) + m_sqrt(x * x + 1.0))
+    }
+    return m_ln(x + m_sqrt(x * x + 1.0))
+}
+
+pub fn m_acosh(x float) float {
+    return m_ln(x + m_sqrt(x * x - 1.0))
+}
+
+pub fn m_atanh(x float) float {
+    return 0.5 * m_ln((1.0 + x) / (1.0 - x))
+}
+
+/// Factorial for non-negative integer n <= 34 (safe in f32; >34 flagged overflow by caller).
+pub fn m_fact(n float) float {
+    var k float = m_trunc(n)
+    var acc float = 1.0
+    var i float = 2.0
+    while i <= k {
+        acc = acc * i
+        i = i + 1.0
+    }
+    return acc
+}

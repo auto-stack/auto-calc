@@ -33,9 +33,7 @@ design 默认。
   前后保持（`tests/desktop_mcp.py` 21 检查含三区分用例）。
 - 类目色豁免：运算符 `bg-orange-500`、科学键 `bg-indigo-700`（配对
   `text-white`）按 App 命名空间固定值，不随主题映射——键位色彩编码。
-- **具名引擎缺口**：表达式引擎不识别函数 token（`sqrt(9)` 求值 = 9，
-  函数名直通）——引擎能力属产品后继（非宿主主题链范围），测试 T8 钉定
-  当前语义。
+- **科学函数求值（PLAN-001 M1 已闭环）**：原 PLAN-053 记录的 `sqrt(9)` 直通缺口已在 M1 递归下降引擎中关闭，现求值为 `3`（见 `tests/acceptance.atd` T8 与 `tests/ace_acceptance.py` `test_t8b_scientific_sqrt_real_eval`）。
 
 ## 宿主继承 hold（源自 PLAN-053 review G-1/G-2）
 

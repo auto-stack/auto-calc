@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""PLAN-064 B-A11: Permanent ACE acceptance suite for 011-calculator.
+"""Permanent ACE acceptance suite for auto-calc (PLAN-064 B-A11 + PLAN-001 M1).
 
-Covers tests/acceptance.atd (T1-T10), dual-instance isolation, close/late/reopen
+Covers tests/acceptance.atd (T1-T15), dual-instance isolation, close/late/reopen
 lifecycle, and negative no-fallback control through the prepared ACE candidate
 tool (`AUTO_UI_TOOL_BIN`, `AUTO_UI_ENGINE=ace`). Never compiles prerequisites.
 
 Usage:
-    AUTO_UI_TOOL_BIN=<path/to/auto-ui-tool.exe> python -m unittest tests/ace_acceptance.py -v
+    AUTO_UI_TOOL_BIN=<path/to/auto-ui-tool> python3 -m unittest tests/ace_acceptance.py -v
 """
 
 import json
@@ -20,26 +20,26 @@ from pathlib import Path
 APP_ROOT = Path(__file__).resolve().parents[1]
 APP_ENTRY = APP_ROOT / "src" / "front" / "app.at"
 
-# Basic mode action target indices (verified against ace_node_desktop package frame).
-B_BASIC = 0
-B_SCI = 1
-B_PROG = 2
-B_CLEAR = 4
-B_PERCENT = 6
-B_DIV = 7
-B_7, B_8, B_9, B_MUL = 8, 9, 10, 11
-B_4, B_5, B_6, B_SUB = 12, 13, 14, 15
-B_1, B_2, B_3, B_ADD = 16, 17, 18, 19
-B_LPAREN, B_0, B_DOT, B_EQ, B_RPAREN = 20, 21, 22, 23, 24
+# Basic mode action target indices (M1 4x6 keypad, zero empty holes).
+B_BASIC, B_SCI, B_PROG, B_COPY = 0, 1, 2, 3
+B_PERCENT, B_CE, B_CLEAR, B_BACK = 4, 5, 6, 7
+B_LPAREN, B_RPAREN, B_SQRT, B_DIV = 8, 9, 10, 11
+B_7, B_8, B_9, B_MUL = 12, 13, 14, 15
+B_4, B_5, B_6, B_SUB = 16, 17, 18, 19
+B_1, B_2, B_3, B_ADD = 20, 21, 22, 23
+B_NEG, B_0, B_DOT, B_EQ = 24, 25, 26, 27
 
-# Scientific mode action target indices (6 SciFn/Op buttons shift Basic keypad by +6).
-S_SQRT = 7
-S_POW = 8
-S_CLEAR = 10
-S_7, S_8, S_9, S_MUL = 14, 15, 16, 17
-S_4, S_5, S_6, S_SUB = 18, 19, 20, 21
-S_1, S_2, S_3, S_ADD = 22, 23, 24, 25
-S_LPAREN, S_0, S_DOT, S_EQ, S_RPAREN = 26, 27, 28, 29, 30
+# Scientific mode action target indices (angle/fmt pills + 5x3 sci block + 4x6 main).
+S_ANGLE, S_FMT, S_COPY = 3, 4, 5
+S_2ND, S_HYP, S_PI, S_E, S_ANS = 6, 7, 8, 9, 10
+S_SIN, S_COS, S_TAN, S_LN, S_LOG = 11, 12, 13, 14, 15
+S_SQ, S_SQRT, S_POW, S_FACT, S_MOD = 16, 17, 18, 19, 20
+S_PERCENT, S_CE, S_CLEAR, S_BACK = 21, 22, 23, 24
+S_LPAREN, S_RPAREN, S_SQRT2, S_DIV = 25, 26, 27, 28
+S_7, S_8, S_9, S_MUL = 29, 30, 31, 32
+S_4, S_5, S_6, S_SUB = 33, 34, 35, 36
+S_1, S_2, S_3, S_ADD = 37, 38, 39, 40
+S_NEG, S_0, S_DOT, S_EQ = 41, 42, 43, 44
 
 # Programmer mode action target indices.
 P_HEX = 4
@@ -120,7 +120,7 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         frame = ev["frames"][0]
         self.assertGreaterEqual(frame["elements"], 50)
         labels = set(frame["labels"])
-        for required in ("Basic", "Scientific", "Programmer", "0", "1", "9", "+", "-", "*", "/", "=", "C"):
+        for required in ("Basic", "Scientific", "Programmer", "0", "1", "9", "+", "-", "*", "/", "=", "C", "CE"):
             self.assertIn(required, labels, f"missing label {required!r}")
         st = state_of(ev)
         self.assertEqual(st["display"], "0")
@@ -150,7 +150,6 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [t5] {elapsed:.3f}s")
 
     def test_t6a_operator_precedence(self):
-        # 2 + 3 * 4 = 14 (precedence distinguishes * before + from left-to-right 20).
         ev, elapsed = run_ace_window(script_clicks([B_2, B_ADD, B_3, B_MUL, B_4, B_EQ]))
         self.assertEqual(ev["errors"], [])
         st = state_of(ev)
@@ -160,14 +159,13 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [t6a] {elapsed:.3f}s")
 
     def test_t6b_parens_override_precedence(self):
-        # (2 + 3) / 100 = 0.05 (dropping parens would evaluate 2 + 3/100 = 2.03).
         ev, elapsed = run_ace_window(
             script_clicks([B_LPAREN, B_2, B_ADD, B_3, B_RPAREN, B_PERCENT, B_EQ])
         )
         self.assertEqual(ev["errors"], [])
         st = state_of(ev)
         self.assertEqual(st["display"], "0.05")
-        self.assertEqual(st["expr_line"], "(2+3)/100 =")
+        self.assertEqual(st["expr_line"], "(2+3)% =")
         self.assertEqual(st["error"], "")
         print(f"  [t6b] {elapsed:.3f}s")
 
@@ -185,14 +183,16 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         self.assertEqual(st["mode"], "scientific")
         self.assertEqual(st["display"], "1024")
         self.assertEqual(st["expr_line"], "2^10 =")
+        self.assertIn("1,024", ev["frames"][0]["labels"])
         print(f"  [t8a] {elapsed:.3f}s")
 
-    def test_t8b_scientific_sqrt_contract(self):
+    def test_t8b_scientific_sqrt_real_eval(self):
+        # SD-01 (PLAN-001 M1): sqrt(9) now evaluates to 3 (replaces legacy pass-through gap).
         ev, elapsed = run_ace_window(script_clicks([B_SCI, S_SQRT, S_9, S_RPAREN, S_EQ]))
         self.assertEqual(ev["errors"], [])
         st = state_of(ev)
         self.assertEqual(st["mode"], "scientific")
-        self.assertEqual(st["display"], "9")
+        self.assertEqual(st["display"], "3")
         self.assertEqual(st["expr_line"], "sqrt(9) =")
         print(f"  [t8b] {elapsed:.3f}s")
 
@@ -215,7 +215,6 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [t10a] {elapsed:.3f}s")
 
     def test_t10b_divzero_clear_recovery(self):
-        # 2 / 0 = -> Clear directly (no trailing Digit that could mask a broken Clear).
         ev, elapsed = run_ace_window(script_clicks([B_2, B_DIV, B_0, B_EQ, B_CLEAR]))
         self.assertEqual(ev["errors"], [])
         log = ev.get("dispatch_log", [])
@@ -229,8 +228,53 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         self.assertEqual(st["expr_line"], "")
         print(f"  [t10b] {elapsed:.3f}s")
 
+    def test_t11_scientific_trig_and_angle_cycle(self):
+        # DEG: sin(30) = 0.5; then cycle DEG -> RAD and compute sin(pi/2) = 1.
+        ev, elapsed = run_ace_window(
+            script_clicks([B_SCI, S_SIN, S_3, S_0, S_EQ, S_ANGLE, S_SIN, S_PI, S_DIV, S_2, S_EQ])
+        )
+        self.assertEqual(ev["errors"], [])
+        log = ev.get("dispatch_log", [])
+        after_deg = dict(log[4]["states"])
+        self.assertEqual(after_deg["display"], "0.5")
+        st = state_of(ev)
+        self.assertEqual(st["angle_unit"], "RAD")
+        self.assertEqual(st["display"], "1")
+        print(f"  [t11_trig] {elapsed:.3f}s")
+
+    def test_t12_live_preview_and_continuation(self):
+        # 2 + 3 * 4 shows live preview "= 14" before '=', then '=' -> 14, then '7' starts fresh "7".
+        ev, elapsed = run_ace_window(script_clicks([B_2, B_ADD, B_3, B_MUL, B_4]))
+        self.assertEqual(ev["errors"], [])
+        self.assertIn("= 14", ev["frames"][0]["labels"])
+        ev2, e2 = run_ace_window(script_clicks([B_2, B_ADD, B_3, B_EQ, B_7]))
+        self.assertEqual(state_of(ev2)["display"], "7")
+        ev3, e3 = run_ace_window(script_clicks([B_2, B_ADD, B_3, B_EQ, B_ADD, B_4, B_EQ]))
+        self.assertEqual(state_of(ev3)["display"], "9")
+        print(f"  [t12_preview_cont] {elapsed + e2 + e3:.3f}s")
+
+    def test_t13_repeat_equals_and_intuitive_percent(self):
+        # 10 + 5 = = = -> 25
+        ev1, e1 = run_ace_window(script_clicks([B_1, B_0, B_ADD, B_5, B_EQ, B_EQ, B_EQ]))
+        self.assertEqual(state_of(ev1)["display"], "25")
+        # 100 + 10% = 110
+        ev2, e2 = run_ace_window(script_clicks([B_1, B_0, B_0, B_ADD, B_1, B_0, B_PERCENT, B_EQ]))
+        self.assertEqual(state_of(ev2)["display"], "110")
+        print(f"  [t13_repeat_pct] {e1 + e2:.3f}s")
+
+    def test_t14_ce_negate_and_error_backspace_recovery(self):
+        # 12 + 345 [CE] 8 = 20
+        ev1, e1 = run_ace_window(script_clicks([B_1, B_2, B_ADD, B_3, B_4, B_5, B_CE, B_8, B_EQ]))
+        self.assertEqual(state_of(ev1)["display"], "20")
+        # sqrt(-4) = -> Math domain error -> Backspace clears error non-destructively
+        ev2, e2 = run_ace_window(script_clicks([B_SQRT, B_4, B_NEG, B_RPAREN, B_EQ]))
+        self.assertEqual(state_of(ev2)["error"], "Math domain error")
+        ev3, e3 = run_ace_window(script_clicks([B_2, B_DIV, B_0, B_EQ, B_BACK, B_2, B_EQ]))
+        self.assertEqual(state_of(ev3)["error"], "")
+        self.assertEqual(state_of(ev3)["display"], "1")
+        print(f"  [t14_ce_err] {e1 + e2 + e3:.3f}s")
+
     def test_dual_instance_isolation(self):
-        # Instance 0 enters "2" while Instance 1 enters "7": zero state cross-talk.
         steps = [f"1:click:0:{B_2}", f"2:click:1:{B_7}"]
         ev, elapsed = run_ace_window(steps, instances=2)
         self.assertEqual(ev["errors"], [])
