@@ -248,3 +248,143 @@ pub fn mem_sub(cur str, delta str, fmt_mode str) str {
     if dec_is_err(b) { b = dec_zero() }
     return dec_fmt(dec_sub(a, b), fmt_mode, 34)
 }
+
+// ── v2.1 History Per-Item Delete & Case-Insensitive Search Filter ──
+
+fn ascii_lower_ch(c str) str {
+    if c == "A" { return "a" }
+    if c == "B" { return "b" }
+    if c == "C" { return "c" }
+    if c == "D" { return "d" }
+    if c == "E" { return "e" }
+    if c == "F" { return "f" }
+    if c == "G" { return "g" }
+    if c == "H" { return "h" }
+    if c == "I" { return "i" }
+    if c == "J" { return "j" }
+    if c == "K" { return "k" }
+    if c == "L" { return "l" }
+    if c == "M" { return "m" }
+    if c == "N" { return "n" }
+    if c == "O" { return "o" }
+    if c == "P" { return "p" }
+    if c == "Q" { return "q" }
+    if c == "R" { return "r" }
+    if c == "S" { return "s" }
+    if c == "T" { return "t" }
+    if c == "U" { return "u" }
+    if c == "V" { return "v" }
+    if c == "W" { return "w" }
+    if c == "X" { return "x" }
+    if c == "Y" { return "y" }
+    if c == "Z" { return "z" }
+    return c
+}
+
+fn str_lower(s str) str {
+    var out str = ""
+    var i int = 0
+    var n int = s.len()
+    while i < n {
+        out = out + ascii_lower_ch(s.slice(i, i + 1))
+        i = i + 1
+    }
+    return out
+}
+
+fn str_contains_ci(hay str, needle str) bool {
+    if needle == "" { return true }
+    var h str = str_lower(hay)
+    var q str = str_lower(needle)
+    var hn int = h.len()
+    var qn int = q.len()
+    if qn > hn { return false }
+    var i int = 0
+    while i + qn <= hn {
+        if h.slice(i, i + qn) == q { return true }
+        i = i + 1
+    }
+    return false
+}
+
+/// Return only history entries matching `query` (in expression, result, or note).
+pub fn hist_filter(data str, query str) str {
+    if query == "" || data == "" { return data }
+    var out str = ""
+    var start int = 0
+    var i int = 0
+    var n int = data.len()
+    while i <= n {
+        var at_end bool = i == n
+        var is_nl bool = false
+        if !at_end && data.slice(i, i + 1) == "\n" { is_nl = true }
+        if at_end || is_nl {
+            if i > start {
+                var line str = data.slice(start, i)
+                if str_contains_ci(line, query) {
+                    if out != "" { out = out + "\n" }
+                    out = out + line
+                }
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// Delete a single history entry at 0-based index `idx`.
+pub fn hist_delete(data str, idx int) str {
+    if data == "" || idx < 0 { return data }
+    var out str = ""
+    var cur int = 0
+    var start int = 0
+    var i int = 0
+    var n int = data.len()
+    while i <= n {
+        var at_end bool = i == n
+        var is_nl bool = false
+        if !at_end && data.slice(i, i + 1) == "\n" { is_nl = true }
+        if at_end || is_nl {
+            if i > start {
+                if cur != idx {
+                    var line str = data.slice(start, i)
+                    if out != "" { out = out + "\n" }
+                    out = out + line
+                }
+                cur = cur + 1
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// Map a filtered slot index back to its original 0-based index in `data` (or -1 if none).
+pub fn hist_orig_idx(data str, query str, filtered_idx int) int {
+    if query == "" { return filtered_idx }
+    var cur int = 0
+    var matched int = 0
+    var start int = 0
+    var i int = 0
+    var n int = data.len()
+    while i <= n {
+        var at_end bool = i == n
+        var is_nl bool = false
+        if !at_end && data.slice(i, i + 1) == "\n" { is_nl = true }
+        if at_end || is_nl {
+            if i > start {
+                var line str = data.slice(start, i)
+                if str_contains_ci(line, query) {
+                    if matched == filtered_idx { return cur }
+                    matched = matched + 1
+                }
+                cur = cur + 1
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return -1
+}

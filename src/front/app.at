@@ -1,61 +1,70 @@
-// app.at — AutoCalc (M1 + M2 + M3: Standard / Scientific / 64-bit Programmer + Bit Grid,
-// History drawer, Memory register, Sanitized paste & bitwise expr input, Storage persistence).
+// app.at — AutoCalc v2.1 (Commercial Flagship UI/UX Edition)
+// Arbitrary-precision BigDecimal (16D/34D/50D), Pretty Typographic Display + Full-Digit Wrap,
+// De-cluttered Toolbar + Settings Drawer, Click-to-Copy Readout + Toast Feedback,
+// S<=>D Exact Fractions, Mid-Expression Cursor, Searchable/Deletable History with Notes & Export,
+// 64-bit Programmer + Bit Grid + Bidirectional IEEE-754 F32/F64 + LE/BE Byte Arrays + Bilingual i18n.
 // Design: auto-os/docs/design/12-auto-calc-product-design.md
-// Roadmap: auto-os/docs/roadmaps/auto-calc.md
 
-use prog_util: pdigit_val, p64_zero, p64_w, p64_word_bits, p64_base_radix, p64_mask, p64_is_zero, p64_push_digit, p64_not, p64_neg, p64_bswap, p64_toggle_bit, p64_binop, p64_backspace, p64_fmt, p64_copy_str, p64_cur_val, p64_line_calc, p64_decode_bar, p64_bit_str, p64_eval_expr, p64_eval_is_ok, p64_eval_val, p64_endian_bar, p64_endian_copy, p64_ieee_f32_decode, p64_ieee_f32_encode
-use expr_util: eval_expr_full, eval_expr_prec, eval_is_ok, eval_ok_val, eval_err_msg, eval_err_msg_lang, display_maybe_frac, preview_expr_prec, auto_close_parens, expr_with_caret, cursor_move_left, cursor_move_right, insert_at_cursor, backspace_at_cursor, cursor_unpack_pos, cursor_unpack_expr, append_digit, append_dot, append_op, append_const, append_fn, append_postfix, apply_negate, apply_backspace, apply_clear_entry, extract_repeat_op
-use format_util: fmt_grouped, display_tier, sanitize_expr_text
-use hist_util: hist_push, hist_count, hist_get_expr, hist_get_res, hist_set_note, hist_row_label, hist_export_all, hist_btn_label_lang, hist_page_info_lang, mem_add, mem_sub
+use prog_util: pdigit_val, p64_zero, p64_w, p64_word_bits, p64_base_radix, p64_mask, p64_is_zero, p64_push_digit, p64_not, p64_neg, p64_bswap, p64_toggle_bit, p64_binop, p64_backspace, p64_fmt, p64_copy_str, p64_cur_val, p64_line_calc, p64_decode_bar, p64_bit_str, p64_eval_expr, p64_eval_is_ok, p64_eval_val, p64_endian_bar, p64_endian_copy, p64_ieee_f32_decode, p64_ieee_f32_encode, p64_ieee_f64_decode, p64_ieee_f64_encode
+use expr_util: eval_expr_full, eval_expr_prec, eval_is_ok, eval_ok_val, eval_err_msg_lang, display_maybe_frac, preview_expr_prec, auto_close_parens, expr_with_caret, cursor_move_left, cursor_move_right, insert_at_cursor, backspace_at_cursor, cursor_unpack_pos, cursor_unpack_expr, append_digit, append_dot, append_op, append_const, append_fn, append_postfix, apply_negate, apply_backspace, apply_clear_entry, extract_repeat_op
+use format_util: fmt_grouped, fmt_pretty_expr, fmt_wrap_line, fmt_digit_badge, display_tier, sanitize_expr_text
+use hist_util: hist_push, hist_count, hist_get_expr, hist_get_res, hist_set_note, hist_delete, hist_filter, hist_orig_idx, hist_row_label, hist_export_all, hist_btn_label_lang, hist_page_info_lang, mem_add, mem_sub
 use themes.themes: Auto
 
-// Semantic style recipes (PLAN-053 theme tokens; category color exemptions: orange operators, indigo sci keys).
+// Semantic style recipes (PLAN-053 theme tokens; refined dual-theme hierarchy, zero inline repetition).
 style shell_card = "w-96 bg-card border border-border rounded-2xl overflow-hidden shadow-xl"
 style shell_card_wide = "w-[440px] bg-card border border-border rounded-2xl overflow-hidden shadow-xl"
 style shell_card_mini = "w-72 bg-card border border-border rounded-2xl overflow-hidden shadow-xl"
-style disp_panel = "w-full p-4 bg-background rounded-t-2xl gap-1 border-b border-border"
+style disp_panel = "w-full p-4 bg-background rounded-t-2xl gap-1.5 border-b border-border"
 style disp_panel_mini = "w-full p-3 bg-background rounded-t-2xl gap-1 border-b border-border"
-style sub_panel = "w-full px-3 py-2 bg-muted border-b border-border gap-1"
-style bar_inline = "w-full px-3 py-2 bg-muted border-b border-border gap-1 items-center"
+style seg_track = "w-full gap-1 p-1 bg-muted rounded-xl"
+style tab_active = "flex-1 px-2.5 py-1 text-xs rounded-lg bg-card text-foreground font-semibold shadow-sm"
+style tab_idle = "flex-1 px-2.5 py-1 text-xs rounded-lg bg-transparent text-muted-foreground hover:text-foreground transition-colors"
+style sub_panel = "w-full px-3 py-2.5 bg-muted border-b border-border gap-1.5"
+style bar_inline = "w-full px-3 py-2 bg-muted border-b border-border gap-1.5 items-center"
 style row_between = "w-full items-center justify-between gap-1"
+style row_gap = "w-full gap-1 items-center"
 style bit_row = "w-full items-center gap-1"
-style tab_active = "flex-1 px-2 py-1 text-xs rounded-md bg-orange-500 text-white font-semibold"
-style tab_idle = "flex-1 px-2 py-1 text-xs rounded-md bg-secondary text-secondary-foreground hover:bg-muted transition-colors"
-style pill_active = "px-2 py-0.5 text-xs rounded bg-primary text-white font-semibold"
-style pill_idle = "px-2 py-0.5 text-xs rounded bg-muted text-muted-foreground hover:text-foreground"
-style mem_btn = "flex-1 px-1.5 py-1 text-xs rounded bg-muted text-foreground hover:bg-secondary font-medium"
-style mem_btn_dim = "flex-1 px-1.5 py-1 text-xs rounded bg-muted text-muted-foreground opacity-50"
-style hist_item_btn = "flex-1 text-left px-2 py-1 text-xs font-mono rounded bg-card text-foreground hover:bg-secondary truncate"
-style hist_edit_btn = "px-2 py-1 text-xs rounded bg-secondary text-secondary-foreground hover:bg-muted"
-style paste_input = "flex-1 px-2 py-1 text-xs font-mono rounded bg-background text-foreground border border-border"
-style key_digit = "w-full bg-secondary text-secondary-foreground rounded-lg p-3.5 text-lg font-medium hover:bg-muted transition-colors"
-style key_fn = "w-full bg-muted text-foreground rounded-lg p-3.5 text-base font-medium hover:bg-secondary transition-colors"
-style key_op = "w-full bg-orange-500 text-white rounded-lg p-3.5 text-lg font-bold"
-style key_digit_mini = "w-full bg-secondary text-secondary-foreground rounded-md p-2 text-base font-medium"
-style key_fn_mini = "w-full bg-muted text-foreground rounded-md p-2 text-sm font-medium"
-style key_op_mini = "w-full bg-orange-500 text-white rounded-md p-2 text-base font-bold"
-style key_sci = "w-full bg-indigo-700 text-white rounded-lg p-2 text-xs font-medium"
-style key_sci_on = "w-full bg-orange-500 text-white rounded-lg p-2 text-xs font-semibold"
-style key_prog_fn = "w-full bg-muted text-primary rounded-lg p-2 text-xs font-semibold"
-style key_prog_digit = "w-full bg-secondary text-secondary-foreground rounded-lg p-3 text-lg font-mono"
-style key_prog_dim = "w-full bg-secondary text-secondary-foreground rounded-lg p-3 text-lg font-mono opacity-30"
-style key_prog_hex = "w-full bg-secondary text-secondary-foreground rounded-lg p-2 text-sm font-mono font-semibold"
-style key_prog_hex_dim = "w-full bg-secondary text-secondary-foreground rounded-lg p-2 text-sm font-mono opacity-30"
-style key_prog_op = "w-full bg-primary text-white rounded-lg p-3 text-lg font-bold"
-style bit_on = "flex-1 px-1 py-1.5 text-xs font-mono font-bold rounded bg-primary text-white"
-style bit_off = "flex-1 px-1 py-1.5 text-xs font-mono rounded bg-secondary text-muted-foreground"
+style pill_active = "px-2 py-0.5 text-xs rounded-md bg-primary text-white font-semibold"
+style pill_idle = "px-2 py-0.5 text-xs rounded-md bg-secondary text-secondary-foreground hover:bg-muted transition-colors"
+style pill_toast = "px-2 py-0.5 text-xs rounded-md bg-orange-500 text-white font-semibold"
+style badge_chip = "px-1.5 py-0.5 text-xs font-mono rounded bg-secondary text-primary font-semibold"
+style setting_lbl = "text-xs text-muted-foreground font-medium"
+style help_row = "w-full items-center justify-between text-xs text-muted-foreground font-mono"
+style mem_btn = "flex-1 px-1.5 py-1 text-xs rounded-lg bg-muted text-foreground hover:bg-secondary font-medium transition-colors"
+style mem_btn_dim = "flex-1 px-1.5 py-1 text-xs rounded-lg bg-muted text-muted-foreground opacity-45"
+style hist_item_btn = "flex-1 text-left px-2 py-1 text-xs font-mono rounded-lg bg-card text-foreground hover:bg-secondary truncate"
+style hist_act_btn = "px-1.5 py-1 text-xs rounded-lg bg-secondary text-secondary-foreground hover:bg-muted"
+style paste_input = "flex-1 px-2 py-1 text-xs font-mono rounded-lg bg-background text-foreground border border-border"
+style key_digit = "w-full bg-secondary text-secondary-foreground rounded-xl p-3.5 text-lg font-medium hover:bg-muted transition-colors"
+style key_fn = "w-full bg-muted text-foreground rounded-xl p-3.5 text-base font-medium hover:bg-secondary transition-colors"
+style key_op = "w-full bg-orange-500 text-white rounded-xl p-3.5 text-lg font-bold hover:opacity-90 transition-opacity"
+style key_digit_mini = "w-full bg-secondary text-secondary-foreground rounded-lg p-2 text-base font-medium hover:bg-muted transition-colors"
+style key_fn_mini = "w-full bg-muted text-foreground rounded-lg p-2 text-sm font-medium hover:bg-secondary transition-colors"
+style key_op_mini = "w-full bg-orange-500 text-white rounded-lg p-2 text-base font-bold"
+style key_sci = "w-full bg-accent text-accent-foreground rounded-xl p-2 text-xs font-semibold hover:bg-muted transition-colors"
+style key_sci_on = "w-full bg-primary text-white rounded-xl p-2 text-xs font-semibold"
+style key_prog_fn = "w-full bg-muted text-primary rounded-xl p-2 text-xs font-semibold hover:bg-secondary transition-colors"
+style key_prog_digit = "w-full bg-secondary text-secondary-foreground rounded-xl p-3 text-lg font-mono hover:bg-muted transition-colors"
+style key_prog_dim = "w-full bg-secondary text-secondary-foreground rounded-xl p-3 text-lg font-mono opacity-30"
+style key_prog_hex = "w-full bg-secondary text-secondary-foreground rounded-xl p-2 text-sm font-mono font-semibold hover:bg-muted transition-colors"
+style key_prog_hex_dim = "w-full bg-secondary text-secondary-foreground rounded-xl p-2 text-sm font-mono opacity-30"
+style key_prog_op = "w-full bg-primary text-white rounded-xl p-3 text-lg font-bold hover:opacity-90 transition-opacity"
+style bit_on = "flex-1 px-1 py-1.5 text-xs font-mono font-bold rounded-md bg-primary text-white"
+style bit_off = "flex-1 px-1 py-1.5 text-xs font-mono rounded-md bg-secondary text-muted-foreground"
 style bit_lbl = "w-11 text-xs font-mono text-muted-foreground text-right pr-1"
-style base_btn_on = "flex-1 px-1 py-1 text-xs rounded-md bg-primary text-white font-semibold"
-style base_btn_off = "flex-1 px-1 py-1 text-xs rounded-md bg-muted text-muted-foreground"
+style base_btn_on = "flex-1 px-1 py-1 text-xs rounded-lg bg-primary text-white font-semibold"
+style base_btn_off = "flex-1 px-1 py-1 text-xs rounded-lg bg-muted text-muted-foreground hover:text-foreground"
 style base_row_on = "w-full text-right text-xs font-mono text-foreground bg-transparent px-0 truncate"
 style base_row_off = "w-full text-right text-xs font-mono text-muted-foreground bg-transparent px-0 truncate"
-style readout_lg = "text-4xl font-light text-foreground text-right w-full font-mono truncate"
-style readout_md = "text-3xl font-light text-foreground text-right w-full font-mono truncate"
-style readout_sm = "text-2xl font-light text-foreground text-right w-full font-mono truncate"
-style readout_xs = "text-lg font-light text-foreground text-right w-full font-mono truncate"
+style readout_btn_lg = "w-full text-right text-4xl font-light text-foreground bg-transparent px-0 font-mono truncate hover:opacity-85"
+style readout_btn_md = "w-full text-right text-3xl font-light text-foreground bg-transparent px-0 font-mono truncate hover:opacity-85"
+style readout_btn_sm = "w-full text-right text-2xl font-light text-foreground bg-transparent px-0 font-mono truncate hover:opacity-85"
+style readout_btn_xs = "w-full text-right text-lg font-light text-foreground bg-transparent px-0 font-mono truncate hover:opacity-85"
 style readout_sub = "text-sm text-muted-foreground text-right w-full font-mono truncate"
-style readout_err = "text-2xl font-light text-primary text-right w-full"
-style decode_strip = "text-xs font-mono text-muted-foreground text-right w-full pt-1 truncate"
+style readout_err = "w-full text-right text-2xl font-light text-primary bg-transparent px-0"
+style wrap_line = "text-xs font-mono text-foreground text-right w-full"
+style decode_strip = "text-xs font-mono text-muted-foreground text-right w-full pt-0.5 truncate"
 
 widget App {
     msg {
@@ -81,13 +90,19 @@ widget App {
         SetMode(str),
         ToggleCompact,
         Copy,
-        // M2: History, Memory, Sanitized Paste
+        // M2 + v2.1: History (with filter, per-item delete, per-slot note, export), Memory, Paste
         ToggleHistory,
         HistPrev,
         HistNext,
         HistClear,
         HistUseRes(int),
         HistUseExpr(int),
+        HistDel(int),
+        HistSelectNote(int),
+        HistQueryChanged(str),
+        HistNoteChanged(str),
+        HistTagSlot,
+        HistExport,
         MemClear,
         MemRecall,
         MemAdd,
@@ -102,7 +117,7 @@ widget App {
         KeyA, KeyB, KeyC, KeyD, KeyE, KeyF,
         KeyAdd, KeySub, KeyMul, KeyDiv, KeyPow, KeyLParen, KeyRParen, KeyFact,
         ModeBasic, ModeSci, ModeProg,
-        // M3: 64-bit Programmer mode
+        // M3 + v2.1: 64-bit Programmer mode + F32/F64 + Endian
         PDigit(str),
         POp(str),
         PNot,
@@ -120,23 +135,25 @@ widget App {
         PToggleExpr,
         PExprChanged(str),
         PExprEval,
-        // v2.0: BigDecimal Precision, S<=>D Fraction, Constants/Combinatorics, Cursor, Notes, F32, Endian, i18n
+        PToggleEndian,
+        PCopyBytes,
+        PToggleFloat,
+        PToggleFloat64,
+        PFloatChanged(str),
+        PFloatEncode,
+        KeyBitAnd, KeyBitOr, KeyBitNot, KeyShl, KeyShr,
+        // v2.0 + v2.1: Precision, S<=>D, Constants, Settings, Help, Full-Wrap, Theme, Lang, Cursor
         CyclePrec,
         ToggleFrac,
         ToggleConsts,
+        ToggleSettings,
+        ToggleHelp,
+        ToggleFullWrap,
+        ToggleTheme,
         ToggleLang,
         CursorLeft,
         CursorRight,
-        KeyComma,
-        HistNoteChanged(str),
-        HistTagLatest,
-        HistExport,
-        PToggleEndian,
-        PCopyBytes,
-        PToggleF32,
-        PF32Changed(str),
-        PF32Encode,
-        KeyBitAnd, KeyBitOr, KeyBitNot, KeyShl, KeyShr
+        KeyComma
     }
 
     model {
@@ -156,15 +173,18 @@ widget App {
         var num_fmt str = "NORM"
         var sci_second bool = false
         var sci_hyp bool = false
-        // M2: History, Memory & Quick Paste state
+        // History, Memory & Paste state
         var hist_data str = ""
         var show_history bool = false
         var hist_offset int = 0
+        var hist_query str = ""
+        var hist_sel int = 0
+        var note_buf str = ""
         var mem_val str = "0"
         var mem_set bool = false
         var show_paste bool = false
         var paste_buf str = ""
-        // M3: 64-bit Programmer mode state (pacc_lo kept synced with w0 for T9 compatibility)
+        // 64-bit Programmer state
         var pbase str = "DEC"
         var pword str = "DWORD"
         var psigned bool = false
@@ -179,44 +199,61 @@ widget App {
         var pentering bool = false
         var pop str = ""
         var perr str = ""
-        // v2.0 state: precision, S<=>D fraction, constants drawer, cursor, history notes, endian, F32, i18n
+        var pbig_endian bool = false
+        var pfloat_open bool = false
+        var pfloat_64 bool = false
+        var pfloat_buf str = ""
+        // v2.0 + v2.1 UX state
         var prec int = 34
         var frac_mode bool = false
         var show_consts bool = false
+        var show_settings bool = false
+        var show_help bool = false
+        var full_wrap bool = false
+        var toast str = ""
+        var last_copied str = ""
         var lang str = "en"
         var cursor int = -1
-        var note_buf str = ""
-        var pbig_endian bool = false
-        var pf32_open bool = false
-        var pf32_buf str = ""
     }
 
     computed {
         display_core => display_maybe_frac(.display, .frac_mode, .just_eval)
-        display_fmt => expr_with_caret(.display_core, .cursor, .just_eval)
-        disp_tier => display_tier(.display_fmt)
-        preview => preview_expr_prec(.expr, .angle_unit, .last_ans, .num_fmt, .just_eval, .prec)
+        display_caret => expr_with_caret(.display_core, .cursor, .just_eval)
+        display_pretty => fmt_pretty_expr(.display_caret)
+        expr_line_pretty => fmt_pretty_expr(.expr_line)
+        disp_tier => display_tier(.display_pretty)
+        wrap_badge => fmt_digit_badge(.display, .lang)
+        w0 => fmt_wrap_line(.display, 34, 0)
+        w1 => fmt_wrap_line(.display, 34, 1)
+        w2 => fmt_wrap_line(.display, 34, 2)
+        w3 => fmt_wrap_line(.display, 34, 3)
+        w4 => fmt_wrap_line(.display, 34, 4)
+        preview_raw => preview_expr_prec(.expr, .angle_unit, .last_ans, .num_fmt, .just_eval, .prec)
+        preview => fmt_pretty_expr(.preview_raw)
+        hist_view => hist_filter(.hist_data, .hist_query)
         hist_label => hist_btn_label_lang(.hist_data, .lang)
-        hist_info => hist_page_info_lang(.hist_data, .hist_offset, 5, .lang)
-        h0 => hist_row_label(.hist_data, .hist_offset)
-        h1 => hist_row_label(.hist_data, .hist_offset + 1)
-        h2 => hist_row_label(.hist_data, .hist_offset + 2)
-        h3 => hist_row_label(.hist_data, .hist_offset + 3)
-        h4 => hist_row_label(.hist_data, .hist_offset + 4)
+        hist_info => hist_page_info_lang(.hist_view, .hist_offset, 5, .lang)
+        h0 => hist_row_label(.hist_view, .hist_offset)
+        h1 => hist_row_label(.hist_view, .hist_offset + 1)
+        h2 => hist_row_label(.hist_view, .hist_offset + 2)
+        h3 => hist_row_label(.hist_view, .hist_offset + 3)
+        h4 => hist_row_label(.hist_view, .hist_offset + 4)
         mem_fmt => fmt_grouped(.mem_val)
         prec_lbl => .prec.to_string() + "D"
-        lang_lbl => if .lang == "zh" { "EN" } else { "中" }
+        lang_lbl => if .lang == "zh" { "中文" } else { "English" }
+        theme_lbl => if .dark_mode { if .lang == "zh" { "深色" } else { "Dark" } } else { if .lang == "zh" { "浅色" } else { "Light" } }
         lbl_basic => if .lang == "zh" { "标准" } else { "Basic" }
         lbl_sci => if .lang == "zh" { "科学" } else { "Scientific" }
         lbl_prog => if .lang == "zh" { "程序员" } else { "Programmer" }
         lbl_paste => if .lang == "zh" { "粘贴" } else { "Paste" }
         lbl_mini => if .lang == "zh" { "精简" } else { "Mini" }
         lbl_full => if .lang == "zh" { "完整" } else { "Full" }
-        lbl_copy => if .lang == "zh" { "⧉ 复制" } else { "⧉ Copy" }
         lbl_consts => if .lang == "zh" { "常数" } else { "Const" }
         lbl_export => if .lang == "zh" { "导出" } else { "Export" }
         lbl_clear => if .lang == "zh" { "清空" } else { "Clear" }
-        // M3 + v2.0 Programmer computed values
+        lbl_settings => if .lang == "zh" { "偏好设置" } else { "Preferences" }
+        lbl_help => if .lang == "zh" { "快捷键" } else { "Shortcuts" }
+        // Programmer computed values
         pbits => p64_word_bits(.pword)
         pcur => p64_cur_val(.pentering, .pnum, .pacc)
         pbig => p64_fmt(.pcur, .pbase, .pbits, .psigned, true)
@@ -227,13 +264,13 @@ widget App {
         pline => p64_line_calc(.pop, .pacc, .pnum, .pbase, .pbits, .psigned)
         pdecode => p64_decode_bar(.pcur, .pbits)
         pbytes => p64_endian_bar(.pcur, .pbits, .pbig_endian)
-        pf32_info => p64_ieee_f32_decode(.pcur)
+        pfloat_lbl => if .pfloat_64 { "F64" } else { "F32" }
+        pfloat_info => if .pfloat_64 { p64_ieee_f64_decode(.pcur) } else { p64_ieee_f32_decode(.pcur) }
         pendian_lbl => if .pbig_endian { "BE" } else { "LE" }
         psign_lbl => if .psigned { "Signed" } else { "Unsigned" }
         pbit_lbl => if .pbit_view { "Keypad" } else { "Bit Grid" }
         pbank_lbl => if .pbit_hi { "Bits 63..32" } else { "Bits 31..0" }
         pboff => if .pbit_hi && .pword == "QWORD" { 32 } else { 0 }
-        // Active 32-bit window for interactive Bit Grid (8-bit rows × up to 4 rows)
         b31 => p64_bit_str(.pcur, .pboff + 31)
         b30 => p64_bit_str(.pcur, .pboff + 30)
         b29 => p64_bit_str(.pcur, .pboff + 29)
@@ -277,10 +314,10 @@ widget App {
         col {
             // ── Display Area ──
             col {
-                // Mode selector tabs (hidden in Compact Mini Mode)
+                // Row 1: Clean Segmented Mode Switcher (hidden in Mini mode)
                 if !.compact {
                     row {
-                        style: "w-full gap-1 pb-1"
+                        style: seg_track
                         button .lbl_basic {
                             onclick: .SetMode("basic")
                             style: if .mode == "basic" { tab_active } else { tab_idle }
@@ -296,18 +333,20 @@ widget App {
                     }
                 }
 
-                // Utility & mode-specific toolbar
+                // Row 2: De-cluttered Primary Toolbar (4-5 high-frequency controls + Settings/Help)
                 row {
                     style: row_between
                     row {
                         style: "gap-1"
                         if .compact {
                             button .lbl_full { onclick: .ToggleCompact, style: pill_active }
+                            button "S⇔D" {
+                                onclick: .ToggleFrac
+                                style: if .frac_mode { pill_active } else { pill_idle }
+                            }
                         } else {
                             if .mode == "scientific" {
                                 button .angle_unit { onclick: .CycleAngle, style: pill_active }
-                                button .num_fmt { onclick: .CycleFmt, style: pill_idle }
-                                button .prec_lbl { onclick: .CyclePrec, style: pill_idle }
                                 button .lbl_consts {
                                     onclick: .ToggleConsts
                                     style: if .show_consts { pill_active } else { pill_idle }
@@ -317,10 +356,6 @@ widget App {
                                 button .hist_label {
                                     onclick: .ToggleHistory
                                     style: if .show_history { pill_active } else { pill_idle }
-                                }
-                                button .lbl_paste {
-                                    onclick: .TogglePaste
-                                    style: if .show_paste { pill_active } else { pill_idle }
                                 }
                                 button "S⇔D" {
                                     onclick: .ToggleFrac
@@ -334,13 +369,9 @@ widget App {
                                     onclick: .PToggleBitView
                                     style: if .pbit_view { pill_active } else { pill_idle }
                                 }
-                                button "Expr" {
-                                    onclick: .PToggleExpr
-                                    style: if .pexpr_open { pill_active } else { pill_idle }
-                                }
-                                button "F32" {
-                                    onclick: .PToggleF32
-                                    style: if .pf32_open { pill_active } else { pill_idle }
+                                button .pfloat_lbl {
+                                    onclick: .PToggleFloat
+                                    style: if .pfloat_open { pill_active } else { pill_idle }
                                 }
                             }
                         }
@@ -348,50 +379,82 @@ widget App {
                     row {
                         style: "gap-1"
                         if !.compact {
-                            if .mode == "programmer" {
-                                button .pendian_lbl { onclick: .PToggleEndian, style: pill_idle }
-                                button "0x" {
-                                    onclick: .PToggleCopyPrefix
-                                    style: if .pcopy_pfx { pill_active } else { pill_idle }
+                            if .mode != "programmer" {
+                                button .lbl_paste {
+                                    onclick: .TogglePaste
+                                    style: if .show_paste { pill_active } else { pill_idle }
+                                }
+                            } else {
+                                button "Expr" {
+                                    onclick: .PToggleExpr
+                                    style: if .pexpr_open { pill_active } else { pill_idle }
                                 }
                             }
-                            button .lang_lbl { onclick: .ToggleLang, style: pill_idle }
+                            button "?" {
+                                onclick: .ToggleHelp
+                                style: if .show_help { pill_active } else { pill_idle }
+                            }
+                            button "⚙" {
+                                onclick: .ToggleSettings
+                                style: if .show_settings { pill_active } else { pill_idle }
+                            }
                             button .lbl_mini { onclick: .ToggleCompact, style: pill_idle }
-                        }
-                        button .lbl_copy {
-                            onclick: .Copy
-                            style: pill_idle
                         }
                     }
                 }
 
-                // Expression line
+                // Micro-Status Badges & Instant Toast Feedback Strip
+                if .toast != "" || .frac_mode || (.mode == "scientific" && !.compact) || .wrap_badge != "" {
+                    row {
+                        style: row_between
+                        row {
+                            style: "gap-1"
+                            if .toast != "" {
+                                text .toast { style: pill_toast }
+                            }
+                            if .frac_mode {
+                                text "FRAC" { style: badge_chip }
+                            }
+                            if .mode == "scientific" && !.compact {
+                                text f"${.prec_lbl} · ${.num_fmt}" { style: badge_chip }
+                            }
+                        }
+                        if .wrap_badge != "" && .mode != "programmer" {
+                            button .wrap_badge {
+                                onclick: .ToggleFullWrap
+                                style: if .full_wrap { pill_active } else { pill_idle }
+                            }
+                        }
+                    }
+                }
+
+                // Pretty Expression Line
                 if .mode == "programmer" && !.compact {
                     text .pline { style: readout_sub }
                 } else {
-                    text .expr_line { style: readout_sub }
+                    text .expr_line_pretty { style: readout_sub }
                 }
 
-                // Main numeric readout
+                // Click-to-Copy Main Numeric Readout (Typographic Math Display)
                 if .error != "" {
-                    text .error { style: readout_err }
+                    button .error { onclick: .Clear, style: readout_err }
                 } else {
                     if .mode == "programmer" && !.compact {
-                        text .pbig { style: readout_md }
+                        button .pbig { onclick: .Copy, style: readout_btn_md }
                     } else {
                         if .compact {
-                            text .display_fmt { style: readout_md }
+                            button .display_pretty { onclick: .Copy, style: readout_btn_md }
                         } else {
                             if .disp_tier == "lg" {
-                                text .display_fmt { style: readout_lg }
+                                button .display_pretty { onclick: .Copy, style: readout_btn_lg }
                             } else {
                                 if .disp_tier == "md" {
-                                    text .display_fmt { style: readout_md }
+                                    button .display_pretty { onclick: .Copy, style: readout_btn_md }
                                 } else {
                                     if .disp_tier == "sm" {
-                                        text .display_fmt { style: readout_sm }
+                                        button .display_pretty { onclick: .Copy, style: readout_btn_sm }
                                     } else {
-                                        text .display_fmt { style: readout_xs }
+                                        button .display_pretty { onclick: .Copy, style: readout_btn_xs }
                                     }
                                 }
                             }
@@ -399,59 +462,47 @@ widget App {
                     }
                 }
 
-                // Live preview line (Basic / Scientific / Mini)
+                // Full-Precision Multi-Line Wrapped Expansion (for 34D/50D/100! results)
+                if .full_wrap && .wrap_badge != "" && .mode != "programmer" && .error == "" {
+                    col {
+                        style: "w-full p-2 bg-muted rounded-lg gap-0.5"
+                        if .w0 != "" { text .w0 { style: wrap_line } }
+                        if .w1 != "" { text .w1 { style: wrap_line } }
+                        if .w2 != "" { text .w2 { style: wrap_line } }
+                        if .w3 != "" { text .w3 { style: wrap_line } }
+                        if .w4 != "" { text .w4 { style: wrap_line } }
+                    }
+                }
+
+                // Live Preview Line (Basic / Scientific / Mini)
                 if .mode != "programmer" || .compact {
                     if .error == "" {
                         text .preview { style: readout_sub }
                     }
                 }
 
-                // Programmer 4-base readout + quick decoder strip
+                // Programmer 4-Base Readout + Decoder + Endian + IEEE-754 F32/F64 Strip
                 if .mode == "programmer" && !.compact {
                     if .perr == "" {
                         row {
                             style: "w-full gap-1 pt-1"
-                            button "HEX" {
-                                onclick: .PBase("HEX")
-                                style: if .pbase == "HEX" { base_btn_on } else { base_btn_off }
-                            }
-                            button "DEC" {
-                                onclick: .PBase("DEC")
-                                style: if .pbase == "DEC" { base_btn_on } else { base_btn_off }
-                            }
-                            button "OCT" {
-                                onclick: .PBase("OCT")
-                                style: if .pbase == "OCT" { base_btn_on } else { base_btn_off }
-                            }
-                            button "BIN" {
-                                onclick: .PBase("BIN")
-                                style: if .pbase == "BIN" { base_btn_on } else { base_btn_off }
-                            }
+                            button "HEX" { onclick: .PBase("HEX"), style: if .pbase == "HEX" { base_btn_on } else { base_btn_off } }
+                            button "DEC" { onclick: .PBase("DEC"), style: if .pbase == "DEC" { base_btn_on } else { base_btn_off } }
+                            button "OCT" { onclick: .PBase("OCT"), style: if .pbase == "OCT" { base_btn_on } else { base_btn_off } }
+                            button "BIN" { onclick: .PBase("BIN"), style: if .pbase == "BIN" { base_btn_on } else { base_btn_off } }
                         }
-                        button f"HEX  ${.phex}" {
-                            onclick: .PBase("HEX")
-                            style: if .pbase == "HEX" { base_row_on } else { base_row_off }
-                        }
-                        button f"DEC  ${.pdec}" {
-                            onclick: .PBase("DEC")
-                            style: if .pbase == "DEC" { base_row_on } else { base_row_off }
-                        }
-                        button f"OCT  ${.poct}" {
-                            onclick: .PBase("OCT")
-                            style: if .pbase == "OCT" { base_row_on } else { base_row_off }
-                        }
-                        button f"BIN  ${.pbin}" {
-                            onclick: .PBase("BIN")
-                            style: if .pbase == "BIN" { base_row_on } else { base_row_off }
-                        }
+                        button f"HEX  ${.phex}" { onclick: .PBase("HEX"), style: if .pbase == "HEX" { base_row_on } else { base_row_off } }
+                        button f"DEC  ${.pdec}" { onclick: .PBase("DEC"), style: if .pbase == "DEC" { base_row_on } else { base_row_off } }
+                        button f"OCT  ${.poct}" { onclick: .PBase("OCT"), style: if .pbase == "OCT" { base_row_on } else { base_row_off } }
+                        button f"BIN  ${.pbin}" { onclick: .PBase("BIN"), style: if .pbase == "BIN" { base_row_on } else { base_row_off } }
                         text .pdecode { style: decode_strip }
                         row {
                             style: row_between
                             text .pbytes { style: decode_strip }
                             button "⧉ {}" { onclick: .PCopyBytes, style: pill_idle }
                         }
-                        if .pf32_open {
-                            text .pf32_info { style: decode_strip }
+                        if .pfloat_open {
+                            text .pfloat_info { style: decode_strip }
                         }
                     }
                     if .perr != "" {
@@ -461,23 +512,23 @@ widget App {
                 style: if .compact { disp_panel_mini } else { disp_panel }
             }
 
-            // ── M4: Compact Mini Mode Keypad (4 cols × 5 rows) ──
+            // ── Compact Mini Mode Keypad (4 cols × 5 rows) ──
             if .compact {
                 grid {
                     grid-item { button "C"   { onclick: .Clear,         style: key_fn_mini } }
                     grid-item { button "⌫"   { onclick: .Backspace,     style: key_fn_mini } }
                     grid-item { button "%"   { onclick: .Percent,       style: key_fn_mini } }
-                    grid-item { button "/"   { onclick: .Operator("/"), style: key_op_mini } }
+                    grid-item { button "÷"   { onclick: .Operator("/"), style: key_op_mini } }
 
                     grid-item { button "7"   { onclick: .Digit(7),      style: key_digit_mini } }
                     grid-item { button "8"   { onclick: .Digit(8),      style: key_digit_mini } }
                     grid-item { button "9"   { onclick: .Digit(9),      style: key_digit_mini } }
-                    grid-item { button "*"   { onclick: .Operator("*"), style: key_op_mini } }
+                    grid-item { button "×"   { onclick: .Operator("*"), style: key_op_mini } }
 
                     grid-item { button "4"   { onclick: .Digit(4),      style: key_digit_mini } }
                     grid-item { button "5"   { onclick: .Digit(5),      style: key_digit_mini } }
                     grid-item { button "6"   { onclick: .Digit(6),      style: key_digit_mini } }
-                    grid-item { button "-"   { onclick: .Operator("-"), style: key_op_mini } }
+                    grid-item { button "−"   { onclick: .Operator("-"), style: key_op_mini } }
 
                     grid-item { button "1"   { onclick: .Digit(1),      style: key_digit_mini } }
                     grid-item { button "2"   { onclick: .Digit(2),      style: key_digit_mini } }
@@ -495,7 +546,72 @@ widget App {
                 }
             }
 
-            // ── M3: Programmer Bitwise Expression Input Bar ──
+            // ── v2.1 Preferences / Settings Drawer ──
+            if !.compact && .show_settings {
+                col {
+                    style: sub_panel
+                    row {
+                        style: row_between
+                        text .lbl_settings { style: setting_lbl }
+                        row {
+                            style: "gap-1"
+                            button .lang_lbl { onclick: .ToggleLang, style: pill_idle }
+                            button .theme_lbl { onclick: .ToggleTheme, style: pill_idle }
+                        }
+                    }
+                    if .mode != "programmer" {
+                        row {
+                            style: row_between
+                            text "BigDecimal / Format" { style: setting_lbl }
+                            row {
+                                style: "gap-1"
+                                button .prec_lbl { onclick: .CyclePrec, style: pill_active }
+                                button .num_fmt { onclick: .CycleFmt, style: pill_idle }
+                            }
+                        }
+                    } else {
+                        row {
+                            style: row_between
+                            text "Bytes / Copy Prefix" { style: setting_lbl }
+                            row {
+                                style: "gap-1"
+                                button .pendian_lbl { onclick: .PToggleEndian, style: pill_active }
+                                button "0x" { onclick: .PToggleCopyPrefix, style: if .pcopy_pfx { pill_active } else { pill_idle } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── v2.1 Keyboard Shortcuts Cheat-Sheet Drawer ──
+            if !.compact && .show_help {
+                col {
+                    style: sub_panel
+                    text .lbl_help { style: setting_lbl }
+                    row {
+                        style: help_row
+                        text "Enter / =  Eval" { style: "text-xs" }
+                        text "Esc / Del  C / CE" { style: "text-xs" }
+                    }
+                    row {
+                        style: help_row
+                        text "← / →      Cursor" { style: "text-xs" }
+                        text "Ctrl+C/V   Copy/Paste" { style: "text-xs" }
+                    }
+                    row {
+                        style: help_row
+                        text "Ctrl+H/M   Hist/Mini" { style: "text-xs" }
+                        text "Alt+1/2/3  Modes" { style: "text-xs" }
+                    }
+                    row {
+                        style: help_row
+                        text "& | ^ ~    Bitwise" { style: "text-xs" }
+                        text "< / >      SHL / SHR" { style: "text-xs" }
+                    }
+                }
+            }
+
+            // ── Programmer Expression & IEEE-754 F32/F64 Loader Bars ──
             if !.compact && .mode == "programmer" {
                 if .pexpr_open {
                     row {
@@ -508,20 +624,21 @@ widget App {
                         button "Eval" { onclick: .PExprEval, style: pill_active }
                     }
                 }
-                if .pf32_open {
+                if .pfloat_open {
                     row {
                         style: bar_inline
-                        input .pf32_buf {
-                            placeholder: "Float32 -> Bits (e.g. -2.5)"
-                            oninput: .PF32Changed
+                        button .pfloat_lbl { onclick: .PToggleFloat64, style: pill_active }
+                        input .pfloat_buf {
+                            placeholder: "Float -> Bits (e.g. -2.5 or 0.1)"
+                            oninput: .PFloatChanged
                             style: paste_input
                         }
-                        button "Load" { onclick: .PF32Encode, style: pill_active }
+                        button "Load" { onclick: .PFloatEncode, style: pill_active }
                     }
                 }
             }
 
-            // ── M2: Quick Sanitized Paste / Expression Bar ──
+            // ── Sanitized Paste Bar ──
             if !.compact && .mode != "programmer" {
                 if .show_paste {
                     row {
@@ -537,14 +654,14 @@ widget App {
                 }
             }
 
-            // ── M2: Collapsible History Drawer ──
+            // ── Upgraded History Drawer (Search, Per-Item Delete, Per-Slot Note, Export) ──
             if !.compact && .mode != "programmer" {
                 if .show_history {
                     col {
                         style: sub_panel
                         row {
                             style: row_between
-                            text .hist_info { style: "text-xs text-muted-foreground" }
+                            text .hist_info { style: setting_lbl }
                             row {
                                 style: "gap-1"
                                 button "◀" { onclick: .HistPrev, style: pill_idle }
@@ -554,69 +671,84 @@ widget App {
                             }
                         }
                         row {
-                            style: "w-full gap-1"
+                            style: row_gap
+                            input .hist_query {
+                                placeholder: "Search history..."
+                                oninput: .HistQueryChanged
+                                style: paste_input
+                            }
                             input .note_buf {
-                                placeholder: "Note for latest entry..."
+                                placeholder: "Note..."
                                 oninput: .HistNoteChanged
                                 style: paste_input
                             }
-                            button "Tag" { onclick: .HistTagLatest, style: pill_idle }
+                            button "Tag" { onclick: .HistTagSlot, style: pill_idle }
                         }
                         if .h0 != "" {
                             row {
-                                style: "w-full gap-1"
+                                style: row_gap
                                 button .h0 { onclick: .HistUseRes(0), style: hist_item_btn }
-                                button "↺" { onclick: .HistUseExpr(0), style: hist_edit_btn }
+                                button "↺" { onclick: .HistUseExpr(0), style: hist_act_btn }
+                                button "✎" { onclick: .HistSelectNote(0), style: if .hist_sel == 0 { pill_active } else { hist_act_btn } }
+                                button "×" { onclick: .HistDel(0), style: hist_act_btn }
                             }
                         }
                         if .h1 != "" {
                             row {
-                                style: "w-full gap-1"
+                                style: row_gap
                                 button .h1 { onclick: .HistUseRes(1), style: hist_item_btn }
-                                button "↺" { onclick: .HistUseExpr(1), style: hist_edit_btn }
+                                button "↺" { onclick: .HistUseExpr(1), style: hist_act_btn }
+                                button "✎" { onclick: .HistSelectNote(1), style: if .hist_sel == 1 { pill_active } else { hist_act_btn } }
+                                button "×" { onclick: .HistDel(1), style: hist_act_btn }
                             }
                         }
                         if .h2 != "" {
                             row {
-                                style: "w-full gap-1"
+                                style: row_gap
                                 button .h2 { onclick: .HistUseRes(2), style: hist_item_btn }
-                                button "↺" { onclick: .HistUseExpr(2), style: hist_edit_btn }
+                                button "↺" { onclick: .HistUseExpr(2), style: hist_act_btn }
+                                button "✎" { onclick: .HistSelectNote(2), style: if .hist_sel == 2 { pill_active } else { hist_act_btn } }
+                                button "×" { onclick: .HistDel(2), style: hist_act_btn }
                             }
                         }
                         if .h3 != "" {
                             row {
-                                style: "w-full gap-1"
+                                style: row_gap
                                 button .h3 { onclick: .HistUseRes(3), style: hist_item_btn }
-                                button "↺" { onclick: .HistUseExpr(3), style: hist_edit_btn }
+                                button "↺" { onclick: .HistUseExpr(3), style: hist_act_btn }
+                                button "✎" { onclick: .HistSelectNote(3), style: if .hist_sel == 3 { pill_active } else { hist_act_btn } }
+                                button "×" { onclick: .HistDel(3), style: hist_act_btn }
                             }
                         }
                         if .h4 != "" {
                             row {
-                                style: "w-full gap-1"
+                                style: row_gap
                                 button .h4 { onclick: .HistUseRes(4), style: hist_item_btn }
-                                button "↺" { onclick: .HistUseExpr(4), style: hist_edit_btn }
+                                button "↺" { onclick: .HistUseExpr(4), style: hist_act_btn }
+                                button "✎" { onclick: .HistSelectNote(4), style: if .hist_sel == 4 { pill_active } else { hist_act_btn } }
+                                button "×" { onclick: .HistDel(4), style: hist_act_btn }
                             }
                         }
                     }
                 }
             }
 
-            // ── v2.0: Physics Constants & Combinatorics Drawer (Scientific) ──
+            // ── Scientific Constants & Combinatorics Drawer ──
             if !.compact && .mode == "scientific" {
                 if .show_consts {
                     col {
                         style: sub_panel
                         row {
-                            style: "w-full gap-1"
-                            button "phi" { onclick: .SciConst("phi"), style: pill_idle }
-                            button "c"   { onclick: .SciConst("c"),   style: pill_idle }
-                            button "g"   { onclick: .SciConst("g"),   style: pill_idle }
-                            button "h"   { onclick: .SciConst("h"),   style: pill_idle }
-                            button "kB"  { onclick: .SciConst("kB"),  style: pill_idle }
-                            button "NA"  { onclick: .SciConst("NA"),  style: pill_idle }
+                            style: row_gap
+                            button "φ"  { onclick: .SciConst("phi"), style: pill_idle }
+                            button "c"  { onclick: .SciConst("c"),   style: pill_idle }
+                            button "g"  { onclick: .SciConst("g"),   style: pill_idle }
+                            button "h"  { onclick: .SciConst("h"),   style: pill_idle }
+                            button "kB" { onclick: .SciConst("kB"),  style: pill_idle }
+                            button "NA" { onclick: .SciConst("NA"),  style: pill_idle }
                         }
                         row {
-                            style: "w-full gap-1"
+                            style: row_gap
                             button "nCr" { onclick: .SciFn("nCr"), style: pill_active }
                             button "nPr" { onclick: .SciFn("nPr"), style: pill_active }
                             button "gcd" { onclick: .SciFn("gcd"), style: pill_active }
@@ -627,7 +759,7 @@ widget App {
                 }
             }
 
-            // ── M2: Memory Register Bar + v2.0 Mid-Expression Cursor Controls ──
+            // ── Memory Register Bar + Mid-Expression Cursor Controls ──
             if !.compact && .mode != "programmer" {
                 row {
                     style: "w-full px-2 pt-2 gap-1 items-center bg-card"
@@ -639,124 +771,75 @@ widget App {
                     button "←"  { onclick: .CursorLeft, style: pill_idle }
                     button "→"  { onclick: .CursorRight, style: pill_idle }
                     if .mem_set {
-                        text f"M:${.mem_fmt}" { style: "px-1.5 text-xs font-mono text-primary truncate" }
+                        text f"M:${.mem_fmt}" { style: badge_chip }
                     }
                 }
             }
 
-            // ── Scientific Function Block (5 cols × 3 rows) ──
+            // ── Scientific Function Block (5 cols × 3 rows, Dual-Theme Refined) ──
             if !.compact && .mode == "scientific" {
                 grid {
-                    grid-item {
-                        button "2nd" {
-                            onclick: .ToggleSecond
-                            style: if .sci_second { key_sci_on } else { key_sci }
-                        }
-                    }
-                    grid-item {
-                        button "HYP" {
-                            onclick: .ToggleHyp
-                            style: if .sci_hyp { key_sci_on } else { key_sci }
-                        }
-                    }
-                    grid-item { button "pi"  { onclick: .SciConst("pi"),  style: key_sci } }
+                    grid-item { button "2nd" { onclick: .ToggleSecond, style: if .sci_second { key_sci_on } else { key_sci } } }
+                    grid-item { button "HYP" { onclick: .ToggleHyp,    style: if .sci_hyp { key_sci_on } else { key_sci } } }
+                    grid-item { button "π"   { onclick: .SciConst("pi"),  style: key_sci } }
                     grid-item { button "e"   { onclick: .SciConst("e"),   style: key_sci } }
                     grid-item { button "ans" { onclick: .SciConst("ans"), style: key_sci } }
 
                     grid-item {
                         if .sci_hyp {
-                            if .sci_second {
-                                button "asinh" { onclick: .SciFn("asinh"), style: key_sci }
-                            } else {
-                                button "sinh"  { onclick: .SciFn("sinh"),  style: key_sci }
-                            }
+                            if .sci_second { button "asinh" { onclick: .SciFn("asinh"), style: key_sci } }
+                            else { button "sinh" { onclick: .SciFn("sinh"), style: key_sci } }
                         } else {
-                            if .sci_second {
-                                button "asin"  { onclick: .SciFn("asin"),  style: key_sci }
-                            } else {
-                                button "sin"   { onclick: .SciFn("sin"),   style: key_sci }
-                            }
+                            if .sci_second { button "asin" { onclick: .SciFn("asin"), style: key_sci } }
+                            else { button "sin" { onclick: .SciFn("sin"), style: key_sci } }
                         }
                     }
                     grid-item {
                         if .sci_hyp {
-                            if .sci_second {
-                                button "acosh" { onclick: .SciFn("acosh"), style: key_sci }
-                            } else {
-                                button "cosh"  { onclick: .SciFn("cosh"),  style: key_sci }
-                            }
+                            if .sci_second { button "acosh" { onclick: .SciFn("acosh"), style: key_sci } }
+                            else { button "cosh" { onclick: .SciFn("cosh"), style: key_sci } }
                         } else {
-                            if .sci_second {
-                                button "acos"  { onclick: .SciFn("acos"),  style: key_sci }
-                            } else {
-                                button "cos"   { onclick: .SciFn("cos"),   style: key_sci }
-                            }
+                            if .sci_second { button "acos" { onclick: .SciFn("acos"), style: key_sci } }
+                            else { button "cos" { onclick: .SciFn("cos"), style: key_sci } }
                         }
                     }
                     grid-item {
                         if .sci_hyp {
-                            if .sci_second {
-                                button "atanh" { onclick: .SciFn("atanh"), style: key_sci }
-                            } else {
-                                button "tanh"  { onclick: .SciFn("tanh"),  style: key_sci }
-                            }
+                            if .sci_second { button "atanh" { onclick: .SciFn("atanh"), style: key_sci } }
+                            else { button "tanh" { onclick: .SciFn("tanh"), style: key_sci } }
                         } else {
-                            if .sci_second {
-                                button "atan"  { onclick: .SciFn("atan"),  style: key_sci }
-                            } else {
-                                button "tan"   { onclick: .SciFn("tan"),   style: key_sci }
-                            }
+                            if .sci_second { button "atan" { onclick: .SciFn("atan"), style: key_sci } }
+                            else { button "tan" { onclick: .SciFn("tan"), style: key_sci } }
                         }
                     }
                     grid-item {
-                        if .sci_second {
-                            button "exp"  { onclick: .SciFn("exp"),  style: key_sci }
-                        } else {
-                            button "ln"   { onclick: .SciFn("ln"),   style: key_sci }
-                        }
+                        if .sci_second { button "exp" { onclick: .SciFn("exp"), style: key_sci } }
+                        else { button "ln" { onclick: .SciFn("ln"), style: key_sci } }
                     }
                     grid-item {
-                        if .sci_second {
-                            button "log2" { onclick: .SciFn("log2"), style: key_sci }
-                        } else {
-                            button "log"  { onclick: .SciFn("log"),  style: key_sci }
-                        }
+                        if .sci_second { button "log2" { onclick: .SciFn("log2"), style: key_sci } }
+                        else { button "log" { onclick: .SciFn("log"), style: key_sci } }
                     }
 
                     grid-item {
-                        if .sci_second {
-                            button "x^3"  { onclick: .SciSpecial("x3"),  style: key_sci }
-                        } else {
-                            button "x^2"  { onclick: .SciSpecial("x2"),  style: key_sci }
-                        }
+                        if .sci_second { button "x³" { onclick: .SciSpecial("x3"), style: key_sci } }
+                        else { button "x²" { onclick: .SciSpecial("x2"), style: key_sci } }
                     }
                     grid-item {
-                        if .sci_second {
-                            button "cbrt" { onclick: .SciFn("cbrt"), style: key_sci }
-                        } else {
-                            button "sqrt" { onclick: .SciFn("sqrt"), style: key_sci }
-                        }
+                        if .sci_second { button "∛x" { onclick: .SciFn("cbrt"), style: key_sci } }
+                        else { button "√x" { onclick: .SciFn("sqrt"), style: key_sci } }
                     }
                     grid-item {
-                        if .sci_second {
-                            button "1/x"  { onclick: .SciSpecial("inv"), style: key_sci }
-                        } else {
-                            button "^"    { onclick: .Operator("^"), style: key_sci }
-                        }
+                        if .sci_second { button "1/x" { onclick: .SciSpecial("inv"), style: key_sci } }
+                        else { button "xʸ" { onclick: .Operator("^"), style: key_sci } }
                     }
                     grid-item {
-                        if .sci_second {
-                            button "abs"  { onclick: .SciFn("abs"), style: key_sci }
-                        } else {
-                            button "n!"   { onclick: .SciPostfix("!"), style: key_sci }
-                        }
+                        if .sci_second { button "|x|" { onclick: .SciFn("abs"), style: key_sci } }
+                        else { button "n!" { onclick: .SciPostfix("!"), style: key_sci } }
                     }
                     grid-item {
-                        if .sci_second {
-                            button "EXP"  { onclick: .SciSpecial("exp10"), style: key_sci }
-                        } else {
-                            button "mod"  { onclick: .SciSpecial("mod"), style: key_sci }
-                        }
+                        if .sci_second { button "×10ⁿ" { onclick: .SciSpecial("exp10"), style: key_sci } }
+                        else { button "mod" { onclick: .SciSpecial("mod"), style: key_sci } }
                     }
 
                     cols: 5
@@ -776,17 +859,17 @@ widget App {
                     grid-item { button "("   { onclick: .Paren("("),    style: key_fn } }
                     grid-item { button ")"   { onclick: .Paren(")"),    style: key_fn } }
                     grid-item { button "√"   { onclick: .SciFn("sqrt"), style: key_fn } }
-                    grid-item { button "/"   { onclick: .Operator("/"), style: key_op } }
+                    grid-item { button "÷"   { onclick: .Operator("/"), style: key_op } }
 
                     grid-item { button "7"   { onclick: .Digit(7),      style: key_digit } }
                     grid-item { button "8"   { onclick: .Digit(8),      style: key_digit } }
                     grid-item { button "9"   { onclick: .Digit(9),      style: key_digit } }
-                    grid-item { button "*"   { onclick: .Operator("*"), style: key_op } }
+                    grid-item { button "×"   { onclick: .Operator("*"), style: key_op } }
 
                     grid-item { button "4"   { onclick: .Digit(4),      style: key_digit } }
                     grid-item { button "5"   { onclick: .Digit(5),      style: key_digit } }
                     grid-item { button "6"   { onclick: .Digit(6),      style: key_digit } }
-                    grid-item { button "-"   { onclick: .Operator("-"), style: key_op } }
+                    grid-item { button "−"   { onclick: .Operator("-"), style: key_op } }
 
                     grid-item { button "1"   { onclick: .Digit(1),      style: key_digit } }
                     grid-item { button "2"   { onclick: .Digit(2),      style: key_digit } }
@@ -804,7 +887,7 @@ widget App {
                 }
             }
 
-            // ── M3: Programmer Interactive Bit Grid View ──
+            // ── Programmer Interactive Bit Grid View ──
             if !.compact && .mode == "programmer" {
                 if .pbit_view {
                     col {
@@ -812,11 +895,10 @@ widget App {
                         if .pword == "QWORD" {
                             row {
                                 style: row_between
-                                text "64-bit bank:" { style: "text-xs text-muted-foreground" }
+                                text "64-bit bank:" { style: setting_lbl }
                                 button .pbank_lbl { onclick: .PToggleBitBank, style: pill_active }
                             }
                         }
-                        // Bits 31..24 (visible in DWORD / QWORD)
                         if .pbits >= 32 {
                             row {
                                 style: bit_row
@@ -845,7 +927,6 @@ widget App {
                                 button .b16 { onclick: .PBitToggle(16), style: if .b16 == "1" { bit_on } else { bit_off } }
                             }
                         }
-                        // Bits 15..8 (visible in WORD / DWORD / QWORD)
                         if .pbits >= 16 {
                             row {
                                 style: bit_row
@@ -861,7 +942,6 @@ widget App {
                                 button .b8  { onclick: .PBitToggle(8),  style: if .b8 == "1"  { bit_on } else { bit_off } }
                             }
                         }
-                        // Bits 7..0 (always visible)
                         row {
                             style: bit_row
                             text f"${.pboff + 7}..${.pboff}" { style: bit_lbl }
@@ -875,7 +955,6 @@ widget App {
                             button .b1 { onclick: .PBitToggle(1), style: if .b1 == "1" { bit_on } else { bit_off } }
                             button .b0 { onclick: .PBitToggle(0), style: if .b0 == "1" { bit_on } else { bit_off } }
                         }
-                        // Quick bit manipulation bar
                         row {
                             style: "w-full gap-1 pt-2"
                             button "Clear" { onclick: .Clear, style: key_prog_fn }
@@ -885,7 +964,6 @@ widget App {
                         }
                     }
                 } else {
-                    // ── M3: Upgraded 64-bit Programmer Keypad (zero duplicate ÷, zero empty holes) ──
                     grid {
                         grid-item { button "AND"   { onclick: .POp("AND"),  style: key_prog_fn } }
                         grid-item { button "OR"    { onclick: .POp("OR"),   style: key_prog_fn } }
@@ -1030,8 +1108,62 @@ widget App {
             if sp == "50" { .prec = 50 }
             var sl str = storage.get("calc_lang")
             if sl == "zh" { .lang = "zh" }
+            var st str = storage.get("calc_theme")
+            if st == "light" { .dark_mode = false }
+        }
+        .ToggleCompact -> {
+            .compact = !.compact; .toast = ""
+            if .compact { storage.set("calc_compact", "true") } else { storage.set("calc_compact", "false") }
+        }
+        .ToggleSettings -> {
+            .show_settings = !.show_settings
+            if .show_settings { .show_help = false; .show_history = false; .show_paste = false }
+        }
+        .ToggleHelp -> {
+            .show_help = !.show_help
+            if .show_help { .show_settings = false; .show_history = false; .show_paste = false }
+        }
+        .ToggleFullWrap -> { .full_wrap = !.full_wrap }
+        .ToggleTheme -> {
+            .dark_mode = !.dark_mode
+            if .dark_mode { storage.set("calc_theme", "dark") } else { storage.set("calc_theme", "light") }
+        }
+        .Copy -> {
+            var copied str = .display
+            if .mode == "programmer" {
+                var bits int = p64_word_bits(.pword)
+                var cur str = p64_cur_val(.pentering, .pnum, .pacc)
+                copied = p64_copy_str(cur, .pbase, bits, .psigned, .pcopy_pfx)
+            }
+            .last_copied = copied
+            storage.set("calc_clipboard", copied)
+            if .lang == "zh" { .toast = "✓ 已复制" } else { .toast = "✓ Copied" }
+        }
+        .SetMode(m str) -> { .mode = m; .toast = ""; storage.set("calc_mode", m) }
+        .ModeBasic -> { .mode = "basic"; .toast = ""; storage.set("calc_mode", "basic") }
+        .ModeSci -> { .mode = "scientific"; .toast = ""; storage.set("calc_mode", "scientific") }
+        .ModeProg -> { .mode = "programmer"; .toast = ""; storage.set("calc_mode", "programmer") }
+        .CycleAngle -> {
+            .toast = ""
+            if .angle_unit == "DEG" { .angle_unit = "RAD" }
+            else { if .angle_unit == "RAD" { .angle_unit = "GRAD" } else { .angle_unit = "DEG" } }
+            storage.set("calc_angle", .angle_unit)
+        }
+        .CycleFmt -> {
+            .toast = ""
+            if .num_fmt == "NORM" { .num_fmt = "FIX" }
+            else {
+                if .num_fmt == "FIX" { .num_fmt = "SCI" }
+                else { if .num_fmt == "SCI" { .num_fmt = "ENG" } else { .num_fmt = "NORM" } }
+            }
+            storage.set("calc_fmt", .num_fmt)
+            if .just_eval && .error == "" && .expr != "" {
+                var r str = eval_expr_prec(.expr, .angle_unit, .last_ans, .num_fmt, .prec)
+                if eval_is_ok(r) { .display = eval_ok_val(r) }
+            }
         }
         .CyclePrec -> {
+            .toast = ""
             if .prec == 34 { .prec = 50 }
             else { if .prec == 50 { .prec = 16 } else { .prec = 34 } }
             storage.set("calc_prec", .prec.to_string())
@@ -1040,178 +1172,106 @@ widget App {
                 if eval_is_ok(r) { .display = eval_ok_val(r) }
             }
         }
-        .ToggleFrac -> { .frac_mode = !.frac_mode }
-        .ToggleConsts -> { .show_consts = !.show_consts }
+        .ToggleFrac -> { .frac_mode = !.frac_mode; .toast = "" }
+        .ToggleConsts -> {
+            .show_consts = !.show_consts; .toast = ""
+            if .show_consts { .show_settings = false; .show_help = false }
+        }
         .ToggleLang -> {
             if .lang == "en" { .lang = "zh" } else { .lang = "en" }
             storage.set("calc_lang", .lang)
         }
+        .ToggleSecond -> { .sci_second = !.sci_second }
+        .ToggleHyp -> { .sci_hyp = !.sci_hyp }
         .CursorLeft -> {
-            if .mode != "programmer" && !.just_eval {
-                .cursor = cursor_move_left(.expr, .cursor)
-            }
+            if .mode != "programmer" && !.just_eval { .cursor = cursor_move_left(.expr, .cursor) }
         }
         .CursorRight -> {
-            if .mode != "programmer" && !.just_eval {
-                .cursor = cursor_move_right(.expr, .cursor)
-            }
+            if .mode != "programmer" && !.just_eval { .cursor = cursor_move_right(.expr, .cursor) }
         }
         .KeyComma -> {
             if .mode != "programmer" {
-                .error = ""
+                .error = ""; .toast = ""
                 if .cursor >= 0 && .cursor < .expr.len() {
                     var pk str = insert_at_cursor(.expr, .cursor, ",")
                     .cursor = cursor_unpack_pos(pk); .expr = cursor_unpack_expr(pk)
-                } else {
-                    .expr = .expr + ","
-                }
+                } else { .expr = .expr + "," }
                 .display = .expr; .just_eval = false
             }
         }
+
+        // ── History Handlers (Filter, Per-Item Delete, Per-Slot Note, Export) ──
+        .ToggleHistory -> {
+            .show_history = !.show_history; .hist_offset = 0; .hist_sel = 0; .toast = ""
+            if .show_history { .show_settings = false; .show_help = false }
+        }
+        .HistPrev -> {
+            if .hist_offset >= 5 { .hist_offset = .hist_offset - 5 } else { .hist_offset = 0 }
+        }
+        .HistNext -> {
+            var fv str = hist_filter(.hist_data, .hist_query)
+            if .hist_offset + 5 < hist_count(fv) { .hist_offset = .hist_offset + 5 }
+        }
+        .HistClear -> {
+            .hist_data = ""; .hist_offset = 0; .hist_query = ""; .hist_sel = 0
+            storage.set("calc_hist", "")
+        }
+        .HistQueryChanged(q str) -> { .hist_query = q; .hist_offset = 0; .hist_sel = 0 }
+        .HistSelectNote(slot int) -> { .hist_sel = slot }
         .HistNoteChanged(v str) -> { .note_buf = v }
-        .HistTagLatest -> {
+        .HistTagSlot -> {
             if .note_buf != "" && hist_count(.hist_data) > 0 {
-                .hist_data = hist_set_note(.hist_data, .hist_offset, .note_buf)
-                .note_buf = ""
+                var oidx int = hist_orig_idx(.hist_data, .hist_query, .hist_offset + .hist_sel)
+                if oidx >= 0 {
+                    .hist_data = hist_set_note(.hist_data, oidx, .note_buf)
+                    .note_buf = ""
+                    storage.set("calc_hist", .hist_data)
+                    if .lang == "zh" { .toast = "✓ 已备注" } else { .toast = "✓ Tagged" }
+                }
+            }
+        }
+        .HistDel(slot int) -> {
+            var oidx int = hist_orig_idx(.hist_data, .hist_query, .hist_offset + slot)
+            if oidx >= 0 {
+                .hist_data = hist_delete(.hist_data, oidx)
+                var fv str = hist_filter(.hist_data, .hist_query)
+                if .hist_offset > 0 && .hist_offset >= hist_count(fv) {
+                    .hist_offset = .hist_offset - 5
+                    if .hist_offset < 0 { .hist_offset = 0 }
+                }
                 storage.set("calc_hist", .hist_data)
             }
         }
         .HistExport -> {
             var dump str = hist_export_all(.hist_data)
-            if dump != "" { dom.copy_text(dump) }
-        }
-        .PToggleEndian -> { .pbig_endian = !.pbig_endian }
-        .PCopyBytes -> {
-            var bits int = p64_word_bits(.pword)
-            var cur str = p64_cur_val(.pentering, .pnum, .pacc)
-            dom.copy_text(p64_endian_copy(cur, bits, .pbig_endian))
-        }
-        .PToggleF32 -> { .pf32_open = !.pf32_open }
-        .PF32Changed(v str) -> { .pf32_buf = v }
-        .PF32Encode -> {
-            if .pf32_buf != "" {
-                var enc str = p64_ieee_f32_encode(.pf32_buf)
-                .pacc = enc; .pnum = enc; .pacc_lo = p64_w(enc, 0)
-                .pop = ""; .pentering = false; .perr = ""
-                .pf32_buf = ""
+            if dump != "" {
+                .last_copied = dump
+                storage.set("calc_clipboard", dump)
+                if .lang == "zh" { .toast = "✓ 已导出全部" } else { .toast = "✓ Exported" }
             }
-        }
-        .KeyBitAnd -> {
-            if .mode == "programmer" {
-                .perr = ""
-                if .pop != "" && .pentering {
-                    var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned)
-                    .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0)
-                } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
-                .pop = "AND"; .pentering = false
-            }
-        }
-        .KeyBitOr -> {
-            if .mode == "programmer" {
-                .perr = ""
-                if .pop != "" && .pentering {
-                    var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned)
-                    .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0)
-                } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
-                .pop = "OR"; .pentering = false
-            }
-        }
-        .KeyBitNot -> {
-            if .mode == "programmer" {
-                .perr = ""
-                var bits int = p64_word_bits(.pword)
-                if .pentering { .pnum = p64_not(.pnum, bits) }
-                else { .pacc = p64_not(.pacc, bits); .pnum = .pacc; .pacc_lo = p64_w(.pacc, 0) }
-            }
-        }
-        .KeyShl -> {
-            if .mode == "programmer" {
-                .perr = ""
-                if .pop != "" && .pentering {
-                    var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned)
-                    .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0)
-                } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
-                .pop = "SHL"; .pentering = false
-            }
-        }
-        .KeyShr -> {
-            if .mode == "programmer" {
-                .perr = ""
-                if .pop != "" && .pentering {
-                    var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned)
-                    .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0)
-                } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
-                .pop = "SHR"; .pentering = false
-            }
-        }
-        .ToggleCompact -> {
-            .compact = !.compact
-            if .compact { storage.set("calc_compact", "true") } else { storage.set("calc_compact", "false") }
-        }
-        .Copy -> {
-            if .mode == "programmer" {
-                var bits int = p64_word_bits(.pword)
-                var cur str = p64_cur_val(.pentering, .pnum, .pacc)
-                dom.copy_text(p64_copy_str(cur, .pbase, bits, .psigned, .pcopy_pfx))
-            } else {
-                dom.copy_text(.display)
-            }
-        }
-        .SetMode(m str) -> { .mode = m; storage.set("calc_mode", m) }
-        .ModeBasic -> { .mode = "basic"; storage.set("calc_mode", "basic") }
-        .ModeSci -> { .mode = "scientific"; storage.set("calc_mode", "scientific") }
-        .ModeProg -> { .mode = "programmer"; storage.set("calc_mode", "programmer") }
-        .CycleAngle -> {
-            if .angle_unit == "DEG" { .angle_unit = "RAD" }
-            else { if .angle_unit == "RAD" { .angle_unit = "GRAD" } else { .angle_unit = "DEG" } }
-            storage.set("calc_angle", .angle_unit)
-        }
-        .CycleFmt -> {
-            if .num_fmt == "NORM" { .num_fmt = "FIX" }
-            else {
-                if .num_fmt == "FIX" { .num_fmt = "SCI" }
-                else { if .num_fmt == "SCI" { .num_fmt = "ENG" } else { .num_fmt = "NORM" } }
-            }
-            storage.set("calc_fmt", .num_fmt)
-            if .just_eval && .error == "" && .expr != "" {
-                var r str = eval_expr_full(.expr, .angle_unit, .last_ans, .num_fmt)
-                if eval_is_ok(r) { .display = eval_ok_val(r) }
-            }
-        }
-        .ToggleSecond -> { .sci_second = !.sci_second }
-        .ToggleHyp -> { .sci_hyp = !.sci_hyp }
-
-        // ── M2: History Handlers ──
-        .ToggleHistory -> { .show_history = !.show_history; .hist_offset = 0 }
-        .HistPrev -> {
-            if .hist_offset >= 5 { .hist_offset = .hist_offset - 5 } else { .hist_offset = 0 }
-        }
-        .HistNext -> {
-            if .hist_offset + 5 < hist_count(.hist_data) { .hist_offset = .hist_offset + 5 }
-        }
-        .HistClear -> {
-            .hist_data = ""; .hist_offset = 0; storage.set("calc_hist", "")
         }
         .HistUseRes(slot int) -> {
-            var r str = hist_get_res(.hist_data, .hist_offset + slot)
+            var fv str = hist_filter(.hist_data, .hist_query)
+            var r str = hist_get_res(fv, .hist_offset + slot)
             if r != "" {
-                .error = ""
+                .error = ""; .toast = ""; .cursor = -1
                 if .just_eval || .expr == "" || .expr == "0" { .expr = r } else { .expr = .expr + r }
                 .display = .expr; .just_eval = false
             }
         }
         .HistUseExpr(slot int) -> {
-            var e str = hist_get_expr(.hist_data, .hist_offset + slot)
+            var fv str = hist_filter(.hist_data, .hist_query)
+            var e str = hist_get_expr(fv, .hist_offset + slot)
             if e != "" {
-                .error = ""; .expr = e; .display = e; .expr_line = ""; .just_eval = false
+                .error = ""; .toast = ""; .cursor = -1; .expr = e; .display = e; .expr_line = ""; .just_eval = false
             }
         }
 
-        // ── M2: Memory Register Handlers ──
-        .MemClear -> { .mem_val = "0"; .mem_set = false; storage.set("calc_mem", "") }
+        // ── Memory Register Handlers ──
+        .MemClear -> { .mem_val = "0"; .mem_set = false; .toast = ""; storage.set("calc_mem", "") }
         .MemRecall -> {
             if .mem_set {
-                .error = ""
+                .error = ""; .toast = ""; .cursor = -1
                 if .just_eval || .expr == "" || .expr == "0" { .expr = .mem_val } else { .expr = .expr + .mem_val }
                 .display = .expr; .just_eval = false
             }
@@ -1219,15 +1279,16 @@ widget App {
         .MemStore -> {
             var cur str = .display
             if !.just_eval && .expr != "" {
-                var r str = eval_expr_full(.expr, .angle_unit, .last_ans, .num_fmt)
+                var r str = eval_expr_prec(.expr, .angle_unit, .last_ans, .num_fmt, .prec)
                 if eval_is_ok(r) { cur = eval_ok_val(r) }
             }
             .mem_val = cur; .mem_set = true; storage.set("calc_mem", .mem_val)
+            if .lang == "zh" { .toast = "✓ 已存内存" } else { .toast = "✓ Saved M" }
         }
         .MemAdd -> {
             var cur str = .display
             if !.just_eval && .expr != "" {
-                var r str = eval_expr_full(.expr, .angle_unit, .last_ans, .num_fmt)
+                var r str = eval_expr_prec(.expr, .angle_unit, .last_ans, .num_fmt, .prec)
                 if eval_is_ok(r) { cur = eval_ok_val(r) }
             }
             .mem_val = mem_add(.mem_val, cur, .num_fmt); .mem_set = true; storage.set("calc_mem", .mem_val)
@@ -1235,19 +1296,22 @@ widget App {
         .MemSub -> {
             var cur str = .display
             if !.just_eval && .expr != "" {
-                var r str = eval_expr_full(.expr, .angle_unit, .last_ans, .num_fmt)
+                var r str = eval_expr_prec(.expr, .angle_unit, .last_ans, .num_fmt, .prec)
                 if eval_is_ok(r) { cur = eval_ok_val(r) }
             }
             .mem_val = mem_sub(.mem_val, cur, .num_fmt); .mem_set = true; storage.set("calc_mem", .mem_val)
         }
 
-        // ── M2: Sanitized Paste Bar Handlers ──
-        .TogglePaste -> { .show_paste = !.show_paste }
+        // ── Sanitized Paste Bar Handlers ──
+        .TogglePaste -> {
+            .show_paste = !.show_paste; .toast = ""
+            if .show_paste { .show_settings = false; .show_help = false }
+        }
         .PasteChanged(v str) -> { .paste_buf = v }
         .PasteApply -> {
             var clean str = sanitize_expr_text(.paste_buf)
             if clean != "" {
-                .error = ""; .expr = clean; .display = clean; .just_eval = false
+                .error = ""; .toast = ""; .cursor = -1; .expr = clean; .display = clean; .just_eval = false
                 .paste_buf = ""; .show_paste = false
             }
         }
@@ -1256,7 +1320,8 @@ widget App {
             if clean != "" {
                 var closed str = auto_close_parens(clean)
                 .expr_line = closed + " ="
-                var r str = eval_expr_full(closed, .angle_unit, .last_ans, .num_fmt)
+                .cursor = -1; .toast = ""
+                var r str = eval_expr_prec(closed, .angle_unit, .last_ans, .num_fmt, .prec)
                 if eval_is_ok(r) {
                     var val str = eval_ok_val(r)
                     .display = val; .expr = val; .last_ans = val; .error = ""; .just_eval = true
@@ -1264,23 +1329,24 @@ widget App {
                     storage.set("calc_hist", .hist_data)
                     .paste_buf = ""; .show_paste = false
                 } else {
-                    .expr = clean; .display = clean; .error = eval_err_msg(r); .just_eval = false
+                    .expr = clean; .display = clean; .error = eval_err_msg_lang(r, .lang); .just_eval = false
                 }
             }
         }
 
-        // ── Standard & Scientific Handlers ──
+        // ── Standard & Scientific Input Handlers ──
         .Clear -> {
-            .expr = ""; .display = "0"; .expr_line = ""; .error = ""
-            .just_eval = false; .repeat_op = ""; .cursor = -1; .frac_mode = false
+            .expr = ""; .display = "0"; .expr_line = ""; .error = ""; .toast = ""
+            .just_eval = false; .repeat_op = ""; .cursor = -1; .frac_mode = false; .full_wrap = false
             .pacc = p64_zero(); .pnum = p64_zero(); .pacc_lo = 0
             .pentering = false; .pop = ""; .perr = ""
         }
         .ClearEntry -> {
+            .toast = ""
             if .mode == "programmer" {
                 .pnum = p64_zero(); .pentering = false; .perr = ""
             } else {
-                .error = ""
+                .error = ""; .cursor = -1
                 if .just_eval { .expr = ""; .display = "0"; .just_eval = false }
                 else {
                     .expr = apply_clear_entry(.expr)
@@ -1289,14 +1355,13 @@ widget App {
             }
         }
         .Backspace -> {
+            .toast = ""
             if .mode == "programmer" {
                 .perr = ""
-                if .pentering {
-                    .pnum = p64_backspace(.pnum, .pbase, p64_word_bits(.pword), .psigned)
-                }
+                if .pentering { .pnum = p64_backspace(.pnum, .pbase, p64_word_bits(.pword), .psigned) }
             } else {
                 if .error != "" {
-                    .error = ""; .expr = apply_backspace(.expr); .just_eval = false
+                    .error = ""; .expr = apply_backspace(.expr); .just_eval = false; .cursor = -1
                     if .expr == "" { .display = "0" } else { .display = .expr }
                 } else {
                     if .just_eval { .expr = ""; .display = "0"; .expr_line = ""; .just_eval = false; .cursor = -1 }
@@ -1313,7 +1378,7 @@ widget App {
             }
         }
         .Digit(n int) -> {
-            .error = ""
+            .error = ""; .toast = ""
             if !.just_eval && .cursor >= 0 && .cursor < .expr.len() {
                 var pk str = insert_at_cursor(.expr, .cursor, n.to_string())
                 .cursor = cursor_unpack_pos(pk); .expr = cursor_unpack_expr(pk)
@@ -1324,7 +1389,7 @@ widget App {
         }
         .Dot -> {
             if .mode != "programmer" {
-                .error = ""
+                .error = ""; .toast = ""
                 if !.just_eval && .cursor >= 0 && .cursor < .expr.len() {
                     var pk str = insert_at_cursor(.expr, .cursor, ".")
                     .cursor = cursor_unpack_pos(pk); .expr = cursor_unpack_expr(pk)
@@ -1335,7 +1400,7 @@ widget App {
             }
         }
         .Operator(op str) -> {
-            .error = ""
+            .error = ""; .toast = ""
             if !.just_eval && .cursor >= 0 && .cursor < .expr.len() {
                 var pk str = insert_at_cursor(.expr, .cursor, op)
                 .cursor = cursor_unpack_pos(pk); .expr = cursor_unpack_expr(pk)
@@ -1345,31 +1410,36 @@ widget App {
             .display = .expr; .just_eval = false
         }
         .Paren(p str) -> {
-            .error = ""
+            .error = ""; .toast = ""; .cursor = -1
             if .just_eval && p == "(" { .expr = "(" } else { .expr = .expr + p }
             .display = .expr; .just_eval = false
         }
         .Percent -> {
             if .mode != "programmer" {
-                .error = ""; .expr = append_postfix(.expr, "%", .just_eval, .last_ans); .display = .expr; .just_eval = false
+                .error = ""; .toast = ""; .cursor = -1
+                .expr = append_postfix(.expr, "%", .just_eval, .last_ans); .display = .expr; .just_eval = false
             }
         }
         .Negate -> {
-            .error = ""; .expr = apply_negate(.expr, .just_eval, .last_ans)
+            .error = ""; .toast = ""; .cursor = -1
+            .expr = apply_negate(.expr, .just_eval, .last_ans)
             if .expr == "" { .display = "0" } else { .display = .expr }
             .just_eval = false
         }
         .SciFn(name str) -> {
-            .error = ""; .expr = append_fn(.expr, name, .just_eval); .display = .expr; .just_eval = false
+            .error = ""; .toast = ""; .cursor = -1
+            .expr = append_fn(.expr, name, .just_eval); .display = .expr; .just_eval = false
         }
         .SciConst(cname str) -> {
-            .error = ""; .expr = append_const(.expr, cname, .just_eval); .display = .expr; .just_eval = false
+            .error = ""; .toast = ""; .cursor = -1
+            .expr = append_const(.expr, cname, .just_eval); .display = .expr; .just_eval = false
         }
         .SciPostfix(sym str) -> {
-            .error = ""; .expr = append_postfix(.expr, sym, .just_eval, .last_ans); .display = .expr; .just_eval = false
+            .error = ""; .toast = ""; .cursor = -1
+            .expr = append_postfix(.expr, sym, .just_eval, .last_ans); .display = .expr; .just_eval = false
         }
         .SciSpecial(kind str) -> {
-            .error = ""
+            .error = ""; .toast = ""; .cursor = -1
             if kind == "x2" { .expr = append_postfix(.expr, "^2", .just_eval, .last_ans) }
             if kind == "x3" { .expr = append_postfix(.expr, "^3", .just_eval, .last_ans) }
             if kind == "inv" {
@@ -1387,12 +1457,11 @@ widget App {
             .display = .expr; .just_eval = false
         }
         .Equals -> {
+            .toast = ""
             if .mode == "programmer" {
                 if .pop != "" {
                     var bits int = p64_word_bits(.pword)
-                    if (.pop == "/" || .pop == "MOD") && p64_is_zero(.pnum) {
-                        .perr = "Cannot divide by zero"
-                    }
+                    if (.pop == "/" || .pop == "MOD") && p64_is_zero(.pnum) { .perr = "Cannot divide by zero" }
                     if .perr == "" {
                         var res str = p64_binop(.pop, .pacc, .pnum, bits, .psigned)
                         .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0)
@@ -1405,7 +1474,7 @@ widget App {
                 if target != "" {
                     var closed str = auto_close_parens(target)
                     .expr_line = closed + " ="
-                    .cursor = -1
+                    .cursor = -1; .full_wrap = false
                     var r str = eval_expr_prec(closed, .angle_unit, .last_ans, .num_fmt, .prec)
                     if eval_is_ok(r) {
                         var val str = eval_ok_val(r)
@@ -1413,7 +1482,7 @@ widget App {
                         if rep != "" { .repeat_op = rep }
                         .display = val; .expr = val; .last_ans = val; .error = ""; .just_eval = true
                         .hist_data = hist_push(.hist_data, closed, val)
-                        .hist_offset = 0
+                        .hist_offset = 0; .hist_sel = 0
                         storage.set("calc_hist", .hist_data)
                     } else {
                         .error = eval_err_msg_lang(r, .lang); .just_eval = false
@@ -1422,20 +1491,21 @@ widget App {
             }
         }
 
-        // ── Keyboard zero-arg routing ──
+        // ── Keyboard Zero-Arg Routing ──
         .KeyLParen -> {
             if .mode != "programmer" {
-                .error = ""
+                .error = ""; .toast = ""; .cursor = -1
                 if .just_eval { .expr = "(" } else { .expr = .expr + "(" }
                 .display = .expr; .just_eval = false
             }
         }
         .KeyRParen -> {
             if .mode != "programmer" {
-                .error = ""; .expr = .expr + ")"; .display = .expr; .just_eval = false
+                .error = ""; .toast = ""; .cursor = -1; .expr = .expr + ")"; .display = .expr; .just_eval = false
             }
         }
         .KeyPow -> {
+            .toast = ""
             if .mode == "programmer" {
                 .perr = ""
                 if .pop != "" && .pentering {
@@ -1449,76 +1519,88 @@ widget App {
         }
         .KeyFact -> {
             if .mode != "programmer" {
-                .error = ""; .expr = append_postfix(.expr, "!", .just_eval, .last_ans); .display = .expr; .just_eval = false
+                .error = ""; .toast = ""; .cursor = -1
+                .expr = append_postfix(.expr, "!", .just_eval, .last_ans); .display = .expr; .just_eval = false
             }
         }
         .Key0 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("0", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "0", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "0", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .Key1 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("1", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "1", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "1", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .Key2 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("2", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "2", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "2", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .Key3 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("3", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "3", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "3", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .Key4 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("4", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "4", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "4", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .Key5 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("5", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "5", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "5", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .Key6 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("6", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "6", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "6", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .Key7 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("7", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "7", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "7", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .Key8 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("8", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "8", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "8", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .Key9 -> {
+            .toast = ""
             if .mode == "programmer" {
                 var rad int = p64_base_radix(.pbase); var d int = pdigit_val("9", rad)
                 if d >= 0 { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword)) }
-            } else { .error = ""; .expr = append_digit(.expr, "9", .just_eval); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_digit(.expr, "9", .just_eval); .display = .expr; .just_eval = false; .cursor = -1 }
         }
-        .KeyA -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 10, p64_word_bits(.pword)) } }
-        .KeyB -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 11, p64_word_bits(.pword)) } }
-        .KeyC -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 12, p64_word_bits(.pword)) } }
-        .KeyD -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 13, p64_word_bits(.pword)) } }
-        .KeyE -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 14, p64_word_bits(.pword)) } }
-        .KeyF -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 15, p64_word_bits(.pword)) } }
+        .KeyA -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; .toast = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 10, p64_word_bits(.pword)) } }
+        .KeyB -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; .toast = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 11, p64_word_bits(.pword)) } }
+        .KeyC -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; .toast = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 12, p64_word_bits(.pword)) } }
+        .KeyD -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; .toast = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 13, p64_word_bits(.pword)) } }
+        .KeyE -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; .toast = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 14, p64_word_bits(.pword)) } }
+        .KeyF -> { if .mode == "programmer" && .pbase == "HEX" { .perr = ""; .toast = ""; if !.pentering { .pnum = p64_zero(); .pentering = true }; .pnum = p64_push_digit(.pnum, 16, 15, p64_word_bits(.pword)) } }
         .KeyAdd -> {
+            .toast = ""
             if .mode == "programmer" {
                 .perr = ""
                 if .pop != "" && .pentering {
@@ -1526,9 +1608,10 @@ widget App {
                     if .perr == "" { var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned); .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0) }
                 } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
                 .pop = "+"; .pentering = false
-            } else { .error = ""; .expr = append_op(.expr, "+", .just_eval, .last_ans); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_op(.expr, "+", .just_eval, .last_ans); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .KeySub -> {
+            .toast = ""
             if .mode == "programmer" {
                 .perr = ""
                 if .pop != "" && .pentering {
@@ -1536,9 +1619,10 @@ widget App {
                     if .perr == "" { var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned); .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0) }
                 } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
                 .pop = "-"; .pentering = false
-            } else { .error = ""; .expr = append_op(.expr, "-", .just_eval, .last_ans); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_op(.expr, "-", .just_eval, .last_ans); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .KeyMul -> {
+            .toast = ""
             if .mode == "programmer" {
                 .perr = ""
                 if .pop != "" && .pentering {
@@ -1546,9 +1630,10 @@ widget App {
                     if .perr == "" { var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned); .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0) }
                 } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
                 .pop = "*"; .pentering = false
-            } else { .error = ""; .expr = append_op(.expr, "*", .just_eval, .last_ans); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_op(.expr, "*", .just_eval, .last_ans); .display = .expr; .just_eval = false; .cursor = -1 }
         }
         .KeyDiv -> {
+            .toast = ""
             if .mode == "programmer" {
                 .perr = ""
                 if .pop != "" && .pentering {
@@ -1556,12 +1641,61 @@ widget App {
                     if .perr == "" { var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned); .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0) }
                 } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
                 .pop = "/"; .pentering = false
-            } else { .error = ""; .expr = append_op(.expr, "/", .just_eval, .last_ans); .display = .expr; .just_eval = false }
+            } else { .error = ""; .expr = append_op(.expr, "/", .just_eval, .last_ans); .display = .expr; .just_eval = false; .cursor = -1 }
+        }
+        .KeyBitAnd -> {
+            if .mode == "programmer" {
+                .perr = ""; .toast = ""
+                if .pop != "" && .pentering {
+                    var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned)
+                    .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0)
+                } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
+                .pop = "AND"; .pentering = false
+            }
+        }
+        .KeyBitOr -> {
+            if .mode == "programmer" {
+                .perr = ""; .toast = ""
+                if .pop != "" && .pentering {
+                    var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned)
+                    .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0)
+                } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
+                .pop = "OR"; .pentering = false
+            }
+        }
+        .KeyBitNot -> {
+            if .mode == "programmer" {
+                .perr = ""; .toast = ""
+                var bits int = p64_word_bits(.pword)
+                if .pentering { .pnum = p64_not(.pnum, bits) }
+                else { .pacc = p64_not(.pacc, bits); .pnum = .pacc; .pacc_lo = p64_w(.pacc, 0) }
+            }
+        }
+        .KeyShl -> {
+            if .mode == "programmer" {
+                .perr = ""; .toast = ""
+                if .pop != "" && .pentering {
+                    var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned)
+                    .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0)
+                } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
+                .pop = "SHL"; .pentering = false
+            }
+        }
+        .KeyShr -> {
+            if .mode == "programmer" {
+                .perr = ""; .toast = ""
+                if .pop != "" && .pentering {
+                    var res str = p64_binop(.pop, .pacc, .pnum, p64_word_bits(.pword), .psigned)
+                    .pacc = res; .pnum = res; .pacc_lo = p64_w(res, 0)
+                } else { if .pop == "" { .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0) } }
+                .pop = "SHR"; .pentering = false
+            }
         }
 
-        // ── M3: 64-bit Programmer Mode Handlers ──
-        .PBase(b str) -> { .pbase = b; .perr = "" }
+        // ── Programmer Mode Handlers ──
+        .PBase(b str) -> { .pbase = b; .perr = ""; .toast = "" }
         .PCycleWord -> {
+            .toast = ""
             if .pword == "QWORD" { .pword = "DWORD"; .pbit_hi = false }
             else {
                 if .pword == "DWORD" { .pword = "WORD"; .pbit_hi = false }
@@ -1577,26 +1711,61 @@ widget App {
             storage.set("calc_pword", .pword)
         }
         .PToggleSigned -> {
-            .psigned = !.psigned
+            .psigned = !.psigned; .toast = ""
             if .psigned { storage.set("calc_psigned", "true") } else { storage.set("calc_psigned", "false") }
         }
-        .PToggleBitView -> { .pbit_view = !.pbit_view }
+        .PToggleBitView -> { .pbit_view = !.pbit_view; .toast = "" }
         .PToggleBitBank -> { .pbit_hi = !.pbit_hi }
         .PToggleCopyPrefix -> { .pcopy_pfx = !.pcopy_pfx }
+        .PToggleEndian -> { .pbig_endian = !.pbig_endian }
+        .PCopyBytes -> {
+            var bits int = p64_word_bits(.pword)
+            var cur str = p64_cur_val(.pentering, .pnum, .pacc)
+            var bytes_str str = p64_endian_copy(cur, bits, .pbig_endian)
+            .last_copied = bytes_str
+            storage.set("calc_clipboard", bytes_str)
+            if .lang == "zh" { .toast = "✓ 已复制字节" } else { .toast = "✓ Bytes copied" }
+        }
+        .PToggleFloat -> {
+            .pfloat_open = !.pfloat_open; .toast = ""
+            if .pfloat_open && .pword == "QWORD" { .pfloat_64 = true }
+            if .pfloat_open { .show_settings = false; .show_help = false }
+        }
+        .PToggleFloat64 -> {
+            .pfloat_64 = !.pfloat_64
+            if .pfloat_64 && .pword != "QWORD" {
+                .pword = "QWORD"
+                storage.set("calc_pword", "QWORD")
+            }
+        }
+        .PFloatChanged(v str) -> { .pfloat_buf = v }
+        .PFloatEncode -> {
+            if .pfloat_buf != "" {
+                var enc str = p64_zero()
+                if .pfloat_64 {
+                    .pword = "QWORD"
+                    enc = p64_ieee_f64_encode(.pfloat_buf)
+                } else {
+                    enc = p64_ieee_f32_encode(.pfloat_buf)
+                }
+                .pacc = enc; .pnum = enc; .pacc_lo = p64_w(enc, 0)
+                .pop = ""; .pentering = false; .perr = ""; .pfloat_buf = ""
+            }
+        }
         .PBitToggle(local_bit int) -> {
-            .perr = ""
+            .perr = ""; .toast = ""
             var bits int = p64_word_bits(.pword)
             var idx int = local_bit
             if .pbit_hi && .pword == "QWORD" { idx = idx + 32 }
             var cur str = p64_cur_val(.pentering, .pnum, .pacc)
             var next str = p64_toggle_bit(cur, idx, bits)
-            if .pentering {
-                .pnum = next
-            } else {
-                .pacc = next; .pnum = next; .pacc_lo = p64_w(next, 0)
-            }
+            if .pentering { .pnum = next }
+            else { .pacc = next; .pnum = next; .pacc_lo = p64_w(next, 0) }
         }
-        .PToggleExpr -> { .pexpr_open = !.pexpr_open }
+        .PToggleExpr -> {
+            .pexpr_open = !.pexpr_open; .toast = ""
+            if .pexpr_open { .show_settings = false; .show_help = false }
+        }
         .PExprChanged(v str) -> { .pexpr_buf = v }
         .PExprEval -> {
             if .pexpr_buf != "" {
@@ -1616,13 +1785,13 @@ widget App {
             var rad int = p64_base_radix(.pbase)
             var d int = pdigit_val(ch, rad)
             if d >= 0 {
-                .perr = ""
+                .perr = ""; .toast = ""
                 if !.pentering { .pnum = p64_zero(); .pentering = true }
                 .pnum = p64_push_digit(.pnum, rad, d, p64_word_bits(.pword))
             }
         }
         .POp(op str) -> {
-            .perr = ""
+            .perr = ""; .toast = ""
             var bits int = p64_word_bits(.pword)
             if .pop != "" {
                 if .pentering {
@@ -1633,12 +1802,12 @@ widget App {
                     }
                 }
             } else {
-                .pacc = .pnum
-                .pacc_lo = p64_w(.pacc, 0)
+                .pacc = .pnum; .pacc_lo = p64_w(.pacc, 0)
             }
             .pop = op; .pentering = false
         }
         .PEq -> {
+            .toast = ""
             if .pop != "" {
                 var bits int = p64_word_bits(.pword)
                 if (.pop == "/" || .pop == "MOD") && p64_is_zero(.pnum) { .perr = "Cannot divide by zero" }
@@ -1650,37 +1819,26 @@ widget App {
             }
         }
         .PNot -> {
-            .perr = ""
+            .perr = ""; .toast = ""
             var bits int = p64_word_bits(.pword)
-            if .pentering {
-                .pnum = p64_not(.pnum, bits)
-            } else {
-                .pacc = p64_not(.pacc, bits); .pnum = .pacc; .pacc_lo = p64_w(.pacc, 0)
-            }
+            if .pentering { .pnum = p64_not(.pnum, bits) }
+            else { .pacc = p64_not(.pacc, bits); .pnum = .pacc; .pacc_lo = p64_w(.pacc, 0) }
         }
         .PNeg -> {
-            .perr = ""
+            .perr = ""; .toast = ""
             var bits int = p64_word_bits(.pword)
-            if .pentering {
-                .pnum = p64_neg(.pnum, bits)
-            } else {
-                .pacc = p64_neg(.pacc, bits); .pnum = .pacc; .pacc_lo = p64_w(.pacc, 0)
-            }
+            if .pentering { .pnum = p64_neg(.pnum, bits) }
+            else { .pacc = p64_neg(.pacc, bits); .pnum = .pacc; .pacc_lo = p64_w(.pacc, 0) }
         }
         .PBswap -> {
-            .perr = ""
+            .perr = ""; .toast = ""
             var bits int = p64_word_bits(.pword)
-            if .pentering {
-                .pnum = p64_bswap(.pnum, bits)
-            } else {
-                .pacc = p64_bswap(.pacc, bits); .pnum = .pacc; .pacc_lo = p64_w(.pacc, 0)
-            }
+            if .pentering { .pnum = p64_bswap(.pnum, bits) }
+            else { .pacc = p64_bswap(.pacc, bits); .pnum = .pacc; .pacc_lo = p64_w(.pacc, 0) }
         }
         .PBack -> {
-            .perr = ""
-            if .pentering {
-                .pnum = p64_backspace(.pnum, .pbase, p64_word_bits(.pword), .psigned)
-            }
+            .perr = ""; .toast = ""
+            if .pentering { .pnum = p64_backspace(.pnum, .pbase, p64_word_bits(.pword), .psigned) }
         }
     }
 }

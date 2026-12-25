@@ -140,13 +140,34 @@ class TestV2Perfection(unittest.TestCase):
     if d_neg25 != "F32: s=1 e=128(+1) m=0x200000 => -2.5" {{ fails = fails + "f32_dec25:" + d_neg25 + "; " }}
     var f_inf str = p64_eval_val(p64_eval_expr("0x7F800000", "HEX", 32, false))
     if p64_ieee_f32_decode(f_inf) != "F32: s=0 e=255 m=0x000000 => +Inf" {{ fails = fails + "f32_inf:" + p64_ieee_f32_decode(f_inf) + "; " }}
+
+    // 7. v2.1: IEEE-754 Float64 (binary64) bidirectional encode/decode
+    var d64_1 str = p64_ieee_f64_encode("1.0")
+    if p64_fmt(d64_1, "HEX", 64, false, false) != "3FF0000000000000" {{ fails = fails + "f64_enc1:" + p64_fmt(d64_1, "HEX", 64, false, false) + "; " }}
+    if p64_ieee_f64_decode(d64_1) != "F64: s=0 e=1023(+0) m=0x0000000000000 => 1" {{ fails = fails + "f64_dec1:" + p64_ieee_f64_decode(d64_1) + "; " }}
+    var d64_n25 str = p64_ieee_f64_encode("-2.5")
+    if p64_fmt(d64_n25, "HEX", 64, false, false) != "C004000000000000" {{ fails = fails + "f64_enc25:" + p64_fmt(d64_n25, "HEX", 64, false, false) + "; " }}
+    if p64_ieee_f64_decode(d64_n25) != "F64: s=1 e=1024(+1) m=0x4000000000000 => -2.5" {{ fails = fails + "f64_dec25:" + p64_ieee_f64_decode(d64_n25) + "; " }}
+    var d64_01 str = p64_ieee_f64_encode("0.1")
+    if p64_fmt(d64_01, "HEX", 64, false, false) != "3FB999999999999A" {{ fails = fails + "f64_enc01:" + p64_fmt(d64_01, "HEX", 64, false, false) + "; " }}
+
+    // 8. v2.1: Pretty typographic math display, full-precision wrapping, and History filter/delete
+    if fmt_pretty_expr("2*3/4-1") != "2 × 3 ÷ 4 − 1" {{ fails = fails + "pretty1:" + fmt_pretty_expr("2*3/4-1") + "; " }}
+    if fmt_pretty_expr("sqrt(pi)+phi") != "√(π) + φ" {{ fails = fails + "pretty2:" + fmt_pretty_expr("sqrt(pi)+phi") + "; " }}
+    if fmt_pretty_expr("1/3") != "1/3" {{ fails = fails + "pretty_frac:" + fmt_pretty_expr("1/3") + "; " }}
+    if fmt_pretty_expr("-5/8") != "−5/8" {{ fails = fails + "pretty_nfrac:" + fmt_pretty_expr("-5/8") + "; " }}
+    if fmt_wrap_line("1234567890", 4, 1) != "5678" {{ fails = fails + "wrap:" + fmt_wrap_line("1234567890", 4, 1) + "; " }}
+    var hf str = hist_filter(hd, "TAX")
+    if hist_count(hf) != 1 || hist_get_note(hf, 0) != "tax" {{ fails = fails + "hfilt:" + hf + "; " }}
+    var hdel str = hist_delete(hd, 0)
+    if hist_count(hdel) != 1 || hist_get_expr(hdel, 0) != "100+20%" {{ fails = fails + "hdel:" + hdel + "; " }}
 '''
             app_src = (
                 "use dec_util: dec_to_fraction\n"
                 "use expr_util: eval_expr_full, eval_expr_prec, expr_with_caret, cursor_move_left, insert_at_cursor, backspace_at_cursor, cursor_unpack_pos, cursor_unpack_expr\n"
-                "use format_util: sanitize_expr_text\n"
-                "use hist_util: hist_push, hist_set_note, hist_get_note, hist_row_label, hist_export_all\n"
-                "use prog_util: p64_eval_expr, p64_eval_val, p64_fmt, p64_endian_bar, p64_ieee_f32_decode, p64_ieee_f32_encode\n\n"
+                "use format_util: sanitize_expr_text, fmt_pretty_expr, fmt_wrap_line\n"
+                "use hist_util: hist_push, hist_count, hist_get_expr, hist_set_note, hist_get_note, hist_row_label, hist_export_all, hist_filter, hist_delete\n"
+                "use prog_util: p64_eval_expr, p64_eval_val, p64_fmt, p64_endian_bar, p64_ieee_f32_decode, p64_ieee_f32_encode, p64_ieee_f64_decode, p64_ieee_f64_encode\n\n"
                 "fn run_suite() str {\n"
                 '    var fails str = ""\n'
                 + suite_body
@@ -198,23 +219,30 @@ class TestV2Perfection(unittest.TestCase):
             env = os.environ.copy()
             env["AUTO_UI_ENGINE"] = "ace"
             env["AUTO_UI_APP_STORAGE"] = "0"
-            env["AUTO_UI_HOLD_MS"] = "3500"
+            env["AUTO_UI_HOLD_MS"] = "4000"
             env["AUTO_UI_MIN_FRAMES"] = "1"
             env["AUTO_UI_TICK_INTERVAL_MS"] = "5"
             env["AUTO_UI_EVIDENCE_PATH"] = str(ev)
-            # Basic: 1 / 3 = -> S<=>D (idx 5) -> Lang zh (idx 6) -> Programmer (idx 2) -> F32 (idx 7) -> Load "-2.5" -> BE (idx 8)
+            # v2.1 UI flow:
+            # 1 / 3 = -> S<=>D (4) -> Click-to-Copy Readout (10, since Full badge is 9!) -> Settings (7)
+            # -> Lang zh (11, inside Settings!) -> Programmer (2) -> Float (6) -> F64 toggle (21)
+            # -> Load "-2.5" (23) -> Settings (9) -> BE (23) -> Help '?' (8)
             env["AUTO_UI_SCRIPT"] = ",".join([
-                "1:click:0:32",   # '1'
-                "2:click:0:23",   # '/'
-                "3:click:0:34",   # '3'
-                "4:click:0:39",   # '='
-                "5:click:0:5",    # S<=>D
-                "6:click:0:6",    # 中/EN
-                "7:click:0:2",    # Programmer
-                "8:click:0:7",    # F32
-                "9:await-type:0:PF32Changed:-2.5",
-                "10:click:0:23",  # Load F32 -> Bits
-                "11:click:0:8",   # LE -> BE
+                "1:click:0:33",   # '1'
+                "2:click:0:24",   # '÷'
+                "3:click:0:35",   # '3'
+                "4:click:0:40",   # '=' -> 0.333... (34 chars -> wrap_badge appears at idx 9, readout at idx 10)
+                "5:click:0:4",    # S<=>D -> 1/3
+                "6:click:0:10",   # Click-to-Copy main readout -> toast "✓ Copied"
+                "7:click:0:7",    # Open Settings (idx 7) -> inside: 11=Lang, 12=Theme, 13=Prec, 14=Fmt
+                "8:click:0:11",   # Toggle Lang -> zh
+                "9:click:0:2",    # Switch to Programmer (Settings stays open; Programmer toolbar: 3..10, readout=11)
+                "10:click:0:23",  # Endian LE->BE inside Programmer Settings (21=Lang, 22=Theme, 23=LE/BE, 24=0x)
+                "11:click:0:6",   # Open Float inspector (closes Settings) -> 21=F32/F64, 22=Input, 23=Load
+                "12:click:0:21",  # Toggle F32 -> F64 (also switches to QWORD)
+                "13:await-type:0:PFloatChanged:-2.5",
+                "14:click:0:23",  # Load -2.5 as F64 -> 0xC004000000000000
+                "15:click:0:11",  # Click-to-Copy Programmer readout -> toast "✓ 已复制"
             ])
             r = subprocess.run(
                 [str(tool), "--internal-vm-exec-ace", str(SRC_FRONT / "app.at")],
@@ -233,12 +261,103 @@ class TestV2Perfection(unittest.TestCase):
             self.assertEqual(st.get("frac_mode"), "true")
             self.assertEqual(st.get("lang"), "zh")
             self.assertEqual(st.get("mode"), "programmer")
+            self.assertEqual(st.get("pword"), "QWORD")
+            self.assertEqual(st.get("pfloat_64"), "true")
             self.assertEqual(st.get("pbig_endian"), "true")
+            self.assertEqual(st.get("toast"), "✓ 已复制")
+            self.assertEqual(st.get("last_copied"), "13836183955189006336")
             self.assertIn("标准", labels)
-            self.assertIn("HEX  C020 0000", labels)
-            self.assertIn("BE: {0xC0, 0x20, 0x00, 0x00}", labels)
-            self.assertIn("F32: s=1 e=128(+1) m=0x200000 => -2.5", labels)
-            print("  [v2_live_ui] 1/3 BigDecimal(34D) + S<=>D + zh i18n + F32(-2.5=0xC0200000) + BE bytes PASS")
+            self.assertIn("HEX  C004 0000 0000 0000", labels)
+            self.assertIn("BE: {0xC0, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}", labels)
+            self.assertIn("F64: s=1 e=1024(+1) m=0x4000000000000 => -2.5", labels)
+            print("  [v2.1_live_ui] 1/3(34D) + S<=>D + Settings + zh + F64(-2.5=0xC004000000000000) + BE + Toast PASS")
+
+    def test_v21_live_ui_help_wrap_and_history_search_delete(self):
+        tool = resolve_tool()
+        # Pass 1: 1 ÷ 3 = (34D) -> expand Full-Wrap (9) -> open Help '?' (6)
+        with tempfile.TemporaryDirectory(prefix="calc-v21-wrap-help-") as td:
+            ev = Path(td) / "ev.json"
+            env = os.environ.copy()
+            env["AUTO_UI_ENGINE"] = "ace"
+            env["AUTO_UI_APP_STORAGE"] = "0"
+            env["AUTO_UI_HOLD_MS"] = "3000"
+            env["AUTO_UI_MIN_FRAMES"] = "1"
+            env["AUTO_UI_TICK_INTERVAL_MS"] = "5"
+            env["AUTO_UI_EVIDENCE_PATH"] = str(ev)
+            env["AUTO_UI_SCRIPT"] = ",".join([
+                "1:click:0:33",   # '1'
+                "2:click:0:24",   # '÷'
+                "3:click:0:35",   # '3'
+                "4:click:0:40",   # '=' -> 34-char decimal -> wrap_badge at 9
+                "5:click:0:9",    # Expand Full-Wrap -> w0 & w1 visible
+                "6:click:0:6",    # Open Help '?' cheat-sheet drawer
+            ])
+            r = subprocess.run(
+                [str(tool), "--internal-vm-exec-ace", str(SRC_FRONT / "app.at")],
+                cwd=str(APP_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=25,
+            )
+            self.assertEqual(r.returncode, 0, f"ACE UI run failed:\n{r.stderr}\n{r.stdout}")
+            data = json.loads(ev.read_text(encoding="utf-8"))
+            self.assertEqual(data["errors"], [])
+            st = dict(data["frames"][-1]["states"])
+            labels = data["frames"][-1]["labels"]
+            self.assertEqual(st.get("full_wrap"), "true")
+            self.assertEqual(st.get("show_help"), "true")
+            self.assertIn("1 ÷ 3 =", labels)
+            self.assertIn("Full (36 chars)", labels)
+            self.assertIn("0.33333333333333333333333333333333", labels)
+            self.assertIn("33", labels)
+            self.assertIn("Enter / =  Eval", labels)
+            self.assertIn("Ctrl+H/M   Hist/Mini", labels)
+
+        # Pass 2: History Search Filter + Per-Item Delete + Export Toast
+        with tempfile.TemporaryDirectory(prefix="calc-v21-hist-") as td:
+            ev = Path(td) / "ev.json"
+            env = os.environ.copy()
+            env["AUTO_UI_ENGINE"] = "ace"
+            env["AUTO_UI_APP_STORAGE"] = "0"
+            env["AUTO_UI_HOLD_MS"] = "3500"
+            env["AUTO_UI_MIN_FRAMES"] = "1"
+            env["AUTO_UI_TICK_INTERVAL_MS"] = "5"
+            env["AUTO_UI_EVIDENCE_PATH"] = str(ev)
+            # Compute 2+3=5 and 7+8=15 -> Open History (3) -> Filter "2+3" -> Delete matched item (20) -> Clear filter -> Export (12)
+            # With History open (no wrap_badge): 9=readout, 10=◀, 11=▶, 12=Export, 13=Clear,
+            # 14=Search input, 15=Note input, 16=Tag, 17=Row0 Res, 18=Row0 Expr, 19=Row0 ✎, 20=Row0 ×
+            env["AUTO_UI_SCRIPT"] = ",".join([
+                "1:click:0:34",   # '2'
+                "2:click:0:36",   # '+'
+                "3:click:0:35",   # '3'
+                "4:click:0:40",   # '=' -> 5
+                "5:click:0:25",   # '7'
+                "6:click:0:36",   # '+'
+                "7:click:0:26",   # '8'
+                "8:click:0:40",   # '=' -> 15
+                "9:click:0:3",    # Open History (rows: [7+8=15, 2+3=5])
+                "10:await-type:0:HistQueryChanged:2+3",
+                "11:click:0:20",  # Delete filtered Row 0 ('2+3=5') via hist_orig_idx!
+                "12:await-type:0:HistQueryChanged:",
+                "13:click:0:12",  # Export remaining history ('7+8 = 15')
+            ])
+            r = subprocess.run(
+                [str(tool), "--internal-vm-exec-ace", str(SRC_FRONT / "app.at")],
+                cwd=str(APP_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=25,
+            )
+            self.assertEqual(r.returncode, 0, f"ACE UI run failed:\n{r.stderr}\n{r.stdout}")
+            data = json.loads(ev.read_text(encoding="utf-8"))
+            self.assertEqual(data["errors"], [])
+            st = dict(data["frames"][-1]["states"])
+            self.assertEqual(st.get("toast"), "✓ Exported")
+            self.assertIn("7+8 = 15", st.get("last_copied", ""))
+            self.assertNotIn("2+3", st.get("last_copied", ""))
+            print("  [v2.1_ux_flow] Full-Wrap + Help '?' + History Search + Filtered Delete + Export PASS")
 
 
 if __name__ == "__main__":

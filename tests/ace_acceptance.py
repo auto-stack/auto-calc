@@ -20,43 +20,46 @@ from pathlib import Path
 APP_ROOT = Path(__file__).resolve().parents[1]
 APP_ENTRY = APP_ROOT / "src" / "front" / "app.at"
 
-# Basic mode action target indices (v2.0: mode tabs + History/Paste/S<=>D/Lang/Mini/Copy + Memory+Cursor bar + 4x6 keypad).
+# Basic mode action target indices (v2.1: segmented tabs + de-cluttered toolbar + click-to-copy readout + memory/cursor + keypad).
 B_BASIC, B_SCI, B_PROG = 0, 1, 2
-B_HIST, B_PASTE, B_FRAC, B_LANG, B_MINI, B_COPY = 3, 4, 5, 6, 7, 8
-B_MC, B_MR, B_MADD, B_MSUB, B_MS, B_CUR_L, B_CUR_R = 9, 10, 11, 12, 13, 14, 15
-B_PERCENT, B_CE, B_CLEAR, B_BACK = 16, 17, 18, 19
-B_LPAREN, B_RPAREN, B_SQRT, B_DIV = 20, 21, 22, 23
-B_7, B_8, B_9, B_MUL = 24, 25, 26, 27
-B_4, B_5, B_6, B_SUB = 28, 29, 30, 31
-B_1, B_2, B_3, B_ADD = 32, 33, 34, 35
-B_NEG, B_0, B_DOT, B_EQ = 36, 37, 38, 39
+B_HIST, B_FRAC, B_PASTE, B_HELP, B_SETTINGS, B_MINI = 3, 4, 5, 6, 7, 8
+B_READOUT = 9
+B_MC, B_MR, B_MADD, B_MSUB, B_MS, B_CUR_L, B_CUR_R = 10, 11, 12, 13, 14, 15, 16
+B_PERCENT, B_CE, B_CLEAR, B_BACK = 17, 18, 19, 20
+B_LPAREN, B_RPAREN, B_SQRT, B_DIV = 21, 22, 23, 24
+B_7, B_8, B_9, B_MUL = 25, 26, 27, 28
+B_4, B_5, B_6, B_SUB = 29, 30, 31, 32
+B_1, B_2, B_3, B_ADD = 33, 34, 35, 36
+B_NEG, B_0, B_DOT, B_EQ = 37, 38, 39, 40
 
-# Scientific mode action target indices (v2.0: +Prec/Const/S<=>D/Lang and Cursor L/R).
-S_ANGLE, S_FMT, S_PREC, S_CONSTS, S_HIST, S_PASTE, S_FRAC, S_LANG, S_MINI, S_COPY = 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
-S_MC, S_MR, S_MADD, S_MSUB, S_MS, S_CUR_L, S_CUR_R = 13, 14, 15, 16, 17, 18, 19
-S_2ND, S_HYP, S_PI, S_E, S_ANS = 20, 21, 22, 23, 24
-S_SIN, S_COS, S_TAN, S_LN, S_LOG = 25, 26, 27, 28, 29
-S_SQ, S_SQRT, S_POW, S_FACT, S_MOD = 30, 31, 32, 33, 34
-S_PERCENT, S_CE, S_CLEAR, S_BACK = 35, 36, 37, 38
-S_LPAREN, S_RPAREN, S_SQRT2, S_DIV = 39, 40, 41, 42
-S_7, S_8, S_9, S_MUL = 43, 44, 45, 46
-S_4, S_5, S_6, S_SUB = 47, 48, 49, 50
-S_1, S_2, S_3, S_ADD = 51, 52, 53, 54
-S_NEG, S_0, S_DOT, S_EQ = 55, 56, 57, 58
+# Scientific mode action target indices (v2.1).
+S_ANGLE, S_CONSTS, S_HIST, S_FRAC, S_PASTE, S_HELP, S_SETTINGS, S_MINI = 3, 4, 5, 6, 7, 8, 9, 10
+S_READOUT = 11
+S_MC, S_MR, S_MADD, S_MSUB, S_MS, S_CUR_L, S_CUR_R = 12, 13, 14, 15, 16, 17, 18
+S_2ND, S_HYP, S_PI, S_E, S_ANS = 19, 20, 21, 22, 23
+S_SIN, S_COS, S_TAN, S_LN, S_LOG = 24, 25, 26, 27, 28
+S_SQ, S_SQRT, S_POW, S_FACT, S_MOD = 29, 30, 31, 32, 33
+S_PERCENT, S_CE, S_CLEAR, S_BACK = 34, 35, 36, 37
+S_LPAREN, S_RPAREN, S_SQRT2, S_DIV = 38, 39, 40, 41
+S_7, S_8, S_9, S_MUL = 42, 43, 44, 45
+S_4, S_5, S_6, S_SUB = 46, 47, 48, 49
+S_1, S_2, S_3, S_ADD = 50, 51, 52, 53
+S_NEG, S_0, S_DOT, S_EQ = 54, 55, 56, 57
 
-# Programmer mode action target indices (v2.0: +F32/LE/Lang and CopyBytes button).
-P_WORD, P_SIGNED, P_BITVIEW, P_EXPR, P_F32, P_ENDIAN, P_PFX, P_LANG, P_MINI, P_COPY = 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
-P_HEX, P_DEC, P_OCT, P_BIN = 13, 14, 15, 16
-P_COPY_BYTES = 21
-P_BSWAP = 33
-P_A, P_B, P_C, P_D, P_E, P_F = 34, 35, 36, 37, 38, 39
-P_1, P_ADD, P_NEG, P_EQ = 52, 55, 56, 59
-# In Bit Grid view (DWORD 32-bit): bits 31..0 map to actions 22..53 (action 53 = bit 0, action 45 = bit 8).
-BG_BIT8, BG_BIT0, BG_BSWAP = 45, 53, 56
-# In Expr open view: 22 = PExprChanged, 23 = PExprEval.
-PE_EVAL = 23
-# In Compact Mini Mode: 0 = Full, 1 = Copy, 15 = '2', 16 = '3', 17 = '+', 21 = '='.
-M_FULL, M_2, M_3, M_ADD, M_EQ = 0, 15, 16, 17, 21
+# Programmer mode action target indices (v2.1).
+P_WORD, P_SIGNED, P_BITVIEW, P_FLOAT, P_EXPR, P_HELP, P_SETTINGS, P_MINI = 3, 4, 5, 6, 7, 8, 9, 10
+P_READOUT = 11
+P_HEX, P_DEC, P_OCT, P_BIN = 12, 13, 14, 15
+P_COPY_BYTES = 20
+P_BSWAP = 32
+P_A, P_B, P_C, P_D, P_E, P_F = 33, 34, 35, 36, 37, 38
+P_1, P_ADD, P_NEG, P_EQ = 51, 54, 55, 58
+# In Bit Grid view (DWORD 32-bit): bits 31..0 map to actions 21..52 (action 52 = bit 0, action 44 = bit 8).
+BG_BIT8, BG_BIT0, BG_BSWAP = 44, 52, 55
+# In Expr open view: 21 = PExprChanged, 22 = PExprEval.
+PE_EVAL = 22
+# In Compact Mini Mode: 0 = Full, 1 = S<=>D, 2 = Readout(Copy), 16 = '2', 17 = '3', 18 = '+', 22 = '='.
+M_FULL, M_2, M_3, M_ADD, M_EQ = 0, 16, 17, 18, 22
 
 
 def require_tool() -> Path:
@@ -136,8 +139,8 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         self.assertGreaterEqual(frame["elements"], 50)
         labels = set(frame["labels"])
         for required in (
-            "Basic", "Scientific", "Programmer", "0", "1", "9", "+", "-", "*", "/", "=", "C", "CE",
-            "MC", "MR", "M+", "M-", "MS", "Paste",
+            "Basic", "Scientific", "Programmer", "0", "1", "9", "+", "−", "×", "÷", "=", "C", "CE",
+            "MC", "MR", "M+", "M-", "MS", "Paste", "?", "⚙",
         ):
             self.assertIn(required, labels, f"missing label {required!r}")
         st = state_of(ev)
@@ -307,25 +310,26 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [t15_memory] {e1 + e2:.3f}s")
 
     def test_t16_history_record_recall_and_clear(self):
-        # History open actions (v2.0): 9=Prev,10=Next,11=Export,12=Clear, 13=NoteInput,14=Tag, 15=UseRes(0),16=UseExpr(0), 17=UseRes(1),18=UseExpr(1)
+        # History open actions (v2.1): 10=Prev,11=Next,12=Export,13=Clear, 14=Query,15=Note,16=Tag,
+        # slot 0: 17=UseRes,18=UseExpr,19=Sel,20=Del; slot 1: 21=UseRes,22=UseExpr,23=Sel,24=Del
         ev1, e1 = run_ace_window(
-            script_clicks([B_2, B_ADD, B_3, B_EQ, B_4, B_MUL, B_6, B_EQ, B_HIST, 18])
+            script_clicks([B_2, B_ADD, B_3, B_EQ, B_4, B_MUL, B_6, B_EQ, B_HIST, 22])
         )
         st1 = state_of(ev1)
         self.assertEqual(st1["hist_data"], "4*6||24\n2+3||5")
         self.assertEqual(st1["display"], "2+3")
         ev2, e2 = run_ace_window(
-            script_clicks([B_2, B_ADD, B_3, B_EQ, B_HIST, 12])
+            script_clicks([B_2, B_ADD, B_3, B_EQ, B_HIST, 13])
         )
         self.assertEqual(state_of(ev2)["hist_data"], "")
         print(f"  [t16_history] {e1 + e2:.3f}s")
 
     def test_t17_sanitized_paste_eval(self):
-        # Toggle Paste (B_PASTE=4), type unicode expression into PasteChanged (9), click PasteEval (11)
+        # Toggle Paste (B_PASTE=5), type unicode expression into PasteChanged (10), click PasteEval (12)
         ev, elapsed = run_ace_window([
             f"1:click:0:{B_PASTE}",
             "2:await-type:0:PasteChanged:1200 × 3 ÷ 2 − 1",
-            "3:click:0:11",
+            "3:click:0:12",
         ])
         self.assertEqual(ev["errors"], [])
         st = state_of(ev)
