@@ -1,53 +1,55 @@
 # auto-calc
 
-计算器，使用 AutoLang / AutoUI 开发的独立应用。
+跨平台、极致小巧的日常计算器应用，使用纯 AutoLang / AutoUI（`.at`）开发，零后台 daemon、零网络/TLS 依赖。
 
-本仓是首批产品源码基线；当前能力以导入版本为准，仓库描述中的产品方向不表示全部已实现。
+## 核心能力（v1.0，M1–M4 已交付）
 
-## 运行
+- **Standard（标准模式）**：递归下降表达式引擎、灰色实时结果预览、`just_evaluated` 智能续算与连按 `=` 重复运算、直觉百分比（`100+10%=110` 与单值 `50%=0.5`）、`CE` / `+/-` / 函数 token 级退格、千分位分组、自适应字号、分域错误（除零/域错/溢出/语法）非破坏退格恢复。
+- **Scientific（科学模式）**：纯 Auto 初等与超越函数库（`sin/cos/tan`、`asin/acos/atan`、`sinh/cosh/tanh`、`asinh/acosh/atanh`、`sqrt/cbrt`、`ln/log10/log2/exp`、`x^2/x^3/1/x/n!/abs/mod/EXP`、`pi/e/ans`）、`DEG/RAD/GRAD` 角度制、`NORM/FIX/SCI/ENG` 计数法、`2nd/HYP` 翻页、右结合幂运算与隐式乘法。
+- **Programmer（64 位程序员模式）**：4-limb 16-bit 64 位纯整数核（AV/A2R/Vue 三端逐位一致）、`QWORD(64)/DWORD(32)/WORD(16)/BYTE(8)` × `Signed(二补码)/Unsigned`、交互式 **Bit Grid 位翻转点阵**、`AND/OR/XOR/NOT/NAND/NOR/SHL/SHR/ASR/ROL/ROR/BSWAP/NEG/POPCNT`、四进制分组可读显示、可选 `0x`/`0b`/`0o` 复制前缀、**ASCII / IPv4 / 容量 / POPCNT 速览条**，以及混合进制位表达式求值器（`(1 << 16) - 1`、`0xFF + 0b1010`）。
+- **日常效率与紧凑形态**：50 条分页历史抽屉（单击回填结果/表达式）、内存寄存器（`MC/MR/M+/M-/MS`）、清洗粘贴条（自动处理千分位与 `× ÷ −`）、完整键盘快捷键（`Alt+1/2/3`、`Ctrl+H/M/C/V`、`Delete` 等）、**Compact Mini Mode（`w-72` 迷你模式）**、以及基于 `storage.get/set` 的跨重启原子持久化（`$XDG_STATE_HOME/autoos/calculator/storage.json`）。
 
-安装对应版本的 `auto` CLI 后，从本仓根执行：
+## 源码模块（纯 `.at`，共 6 个单元）
 
-```sh
-auto run
-auto run -r vm
+```text
+src/front/
+├── app.at          # 薄声明式 UI 壳、官方主题接入、键盘绑定与交互编排
+├── math_util.at    # 纯 Auto 数值解析与初等/超越数学函数库
+├── format_util.at  # NORM/FIX/SCI/ENG 格式化、千分位分组与粘贴清洗
+├── expr_util.at    # 递归下降表达式求值器、实时预览与编辑状态机
+├── hist_util.at    # 50 条历史栈序列化与内存寄存器算术
+└── prog_util.at    # 4-limb 64 位程序员内核、解码器与混合进制位表达式引擎
 ```
 
-### ACE 桌面验收（PLAN-064 B-A11）
+## 运行与验证
 
-使用已构建的候选 `auto-ui-tool`（带 `ace-vue` / `ace-bridge`）运行永久 ACE 验收套件（覆盖 `tests/acceptance.atd` T1–T10、双实例隔离、关闭/延迟输入/重开生命期与旧引擎名无回退反例）：
+### 运行全量测试套件（34 项：核心单测 + 发布门控 + ACE 真窗 T1–T22）
 
 ```sh
-AUTO_UI_TOOL_BIN=<candidate>/auto-ui-tool.exe python -m unittest tests/ace_acceptance.py -v
+AUTO_UI_TOOL_BIN=<path/to/auto-ui-tool> python3 -m unittest \
+  tests/test_m1_core.py \
+  tests/test_m2_core.py \
+  tests/test_m3_prog64.py \
+  tests/test_m4_release_checks.py \
+  tests/ace_acceptance.py -v
 ```
 
-当前支持格边界：
-- **ACE Iced/AV（包面）**：`tests/ace_acceptance.py` 已在独立 ACE 包面真窗覆盖 T1–T10、双实例隔离、关窗/延迟输入/重开生命期与旧引擎名无回退反例；AutoOS 桌面宿主 `launch:"ace"` 集成与组合切换在 `auto-os` PLAN-064 HOST/ASSEMBLY 跟踪；
-- **ACE Vue（`AUTO_UI_ACE_VUE=1`）**：受上游单文件 widget 车道边界限制（`use prog_util:` 兄弟单元 + `computed` + `bind`），`auto gen` 在严格键下具名返回 `ace.vue-lane-unsupported`（不回落旧道），待上游 Vue 包面车道补齐后复验。
+### Vue 3 代码生成与样式卫生审计
 
-前端端口：`17810`。
+```sh
+<path/to/auto-ui-tool> gen-vue .
+```
 
-共享 StyleKit 已固定在 `vendor/stylekit`，无需相邻 auto-lang 示例目录。
+前端端口：`17810`；`window: "fit"`；无 `daemon`；无外部网络依赖。
 
 ## 主题（PLAN-053 接入）
 
-本产品已接入 AutoUI **官方主题包**正式消费面（2026-11-03，PLAN-053 T-04）：
+- `vendor/themes` 为 UI 官方主题包固定快照（`themes` 0.2.0），经 `pac.at` `dep themes` 消费；`pac.at` 保持无显式 `theme` 键 = **follow 宿主**，`src/front/app.at` `design { theme: "Auto", mode: ... }` 为独立默认腿。
+- 类目色豁免（运算符 `bg-orange-500`、科学键 `bg-indigo-700`）按键位色彩编码保留，其余控件全面使用语义主题 token。
 
-- `vendor/themes` 为 UI 管理渠道发布的固定版本快照（`themes` 0.2.0，内容
-  digest `9fa07742dc68aa5377ae06cb2d966386002063f184c515b6c5dddf8a6bef838e`），
-  经 `pac.at` `dep themes` 消费；快照不可二次编辑、非第二权威源。
-- 主合同（宿主策略/通知/持久化/拒绝语义）在 **auto-os/PLAN-053**
-  （`auto-os` 仓 `docs/plans/053-host-theme-chain-and-calculator-adoption.md`
-  与其 canonical specs）：本产品 pac `theme` 键保持缺省 = **follow 宿主**
-  （宿主策略完整快照 > 本 `design` 默认 > legacy 回退）；`src/front/app.at`
-  `design { theme: "Auto", mode: ... }` 为独立/无宿主环境的默认腿。
-- 类目色豁免（运算符 `bg-orange-500`、科学键 `bg-indigo-700`）按 App
-  命名空间固定值保留，键位色彩编码不随主题映射。
+## 文档与归属
 
-## 来源与组合
-
-来源提交、路径与文件 hash 见 `SOURCE-IMPORT.json`。首次导入提交保留在 `source-sync` 分支；完整 v0.5 恢复后从该基线导入差异，再与产品开发线合并。
-
-AutoOS 通过 [`apps/011-calculator`](https://github.com/auto-stack/auto-os/tree/v0.6-dev/apps/011-calculator) submodule 固定本仓版本；教学 Demo 保留在来源仓。
-
-已有测试随源导入；端口与平台相关测试需要按本仓配置准备运行环境。安装/启动与双端完整功能验收是不同检查项。
+- 顶层设计与路线：`auto-os` `docs/design/12-auto-calc-product-design.md`、`docs/roadmaps/auto-calc.md`
+- 交付报告：[docs/reports/v1.0-delivery-report.md](docs/reports/v1.0-delivery-report.md)
+- 主题合同：[docs/specs/theme-adoption.md](docs/specs/theme-adoption.md)
+- 验收契约：[tests/acceptance.atd](tests/acceptance.atd)

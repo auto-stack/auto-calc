@@ -12,8 +12,13 @@ use themes.themes: Auto
 // Semantic style recipes (PLAN-053 theme tokens; category color exemptions: orange operators, indigo sci keys).
 style shell_card = "w-96 bg-card border border-border rounded-2xl overflow-hidden shadow-xl"
 style shell_card_wide = "w-[440px] bg-card border border-border rounded-2xl overflow-hidden shadow-xl"
+style shell_card_mini = "w-72 bg-card border border-border rounded-2xl overflow-hidden shadow-xl"
 style disp_panel = "w-full p-4 bg-background rounded-t-2xl gap-1 border-b border-border"
+style disp_panel_mini = "w-full p-3 bg-background rounded-t-2xl gap-1 border-b border-border"
 style sub_panel = "w-full px-3 py-2 bg-muted border-b border-border gap-1"
+style bar_inline = "w-full px-3 py-2 bg-muted border-b border-border gap-1 items-center"
+style row_between = "w-full items-center justify-between gap-1"
+style bit_row = "w-full items-center gap-1"
 style tab_active = "flex-1 px-2 py-1 text-xs rounded-md bg-orange-500 text-white font-semibold"
 style tab_idle = "flex-1 px-2 py-1 text-xs rounded-md bg-secondary text-secondary-foreground hover:bg-muted transition-colors"
 style pill_active = "px-2 py-0.5 text-xs rounded bg-primary text-white font-semibold"
@@ -26,6 +31,9 @@ style paste_input = "flex-1 px-2 py-1 text-xs font-mono rounded bg-background te
 style key_digit = "w-full bg-secondary text-secondary-foreground rounded-lg p-3.5 text-lg font-medium hover:bg-muted transition-colors"
 style key_fn = "w-full bg-muted text-foreground rounded-lg p-3.5 text-base font-medium hover:bg-secondary transition-colors"
 style key_op = "w-full bg-orange-500 text-white rounded-lg p-3.5 text-lg font-bold"
+style key_digit_mini = "w-full bg-secondary text-secondary-foreground rounded-md p-2 text-base font-medium"
+style key_fn_mini = "w-full bg-muted text-foreground rounded-md p-2 text-sm font-medium"
+style key_op_mini = "w-full bg-orange-500 text-white rounded-md p-2 text-base font-bold"
 style key_sci = "w-full bg-indigo-700 text-white rounded-lg p-2 text-xs font-medium"
 style key_sci_on = "w-full bg-orange-500 text-white rounded-lg p-2 text-xs font-semibold"
 style key_prog_fn = "w-full bg-muted text-primary rounded-lg p-2 text-xs font-semibold"
@@ -45,6 +53,7 @@ style readout_lg = "text-4xl font-light text-foreground text-right w-full font-m
 style readout_md = "text-3xl font-light text-foreground text-right w-full font-mono truncate"
 style readout_sm = "text-2xl font-light text-foreground text-right w-full font-mono truncate"
 style readout_sub = "text-sm text-muted-foreground text-right w-full font-mono truncate"
+style readout_err = "text-2xl font-light text-primary text-right w-full"
 style decode_strip = "text-xs font-mono text-muted-foreground text-right w-full pt-1 truncate"
 
 widget App {
@@ -69,6 +78,7 @@ widget App {
         ToggleSecond,
         ToggleHyp,
         SetMode(str),
+        ToggleCompact,
         Copy,
         // M2: History, Memory, Sanitized Paste
         ToggleHistory,
@@ -120,6 +130,7 @@ widget App {
         var expr_line str = ""
         var error str = ""
         var mode str = "basic"
+        var compact bool = false
         var just_eval bool = false
         var last_ans str = "0"
         var repeat_op str = ""
@@ -222,62 +233,71 @@ widget App {
         col {
             // ── Display Area ──
             col {
-                // Mode selector tabs
-                row {
-                    style: "w-full gap-1 pb-1"
-                    button "Basic" {
-                        onclick: .SetMode("basic")
-                        style: if .mode == "basic" { tab_active } else { tab_idle }
-                    }
-                    button "Scientific" {
-                        onclick: .SetMode("scientific")
-                        style: if .mode == "scientific" { tab_active } else { tab_idle }
-                    }
-                    button "Programmer" {
-                        onclick: .SetMode("programmer")
-                        style: if .mode == "programmer" { tab_active } else { tab_idle }
+                // Mode selector tabs (hidden in Compact Mini Mode)
+                if !.compact {
+                    row {
+                        style: "w-full gap-1 pb-1"
+                        button "Basic" {
+                            onclick: .SetMode("basic")
+                            style: if .mode == "basic" { tab_active } else { tab_idle }
+                        }
+                        button "Scientific" {
+                            onclick: .SetMode("scientific")
+                            style: if .mode == "scientific" { tab_active } else { tab_idle }
+                        }
+                        button "Programmer" {
+                            onclick: .SetMode("programmer")
+                            style: if .mode == "programmer" { tab_active } else { tab_idle }
+                        }
                     }
                 }
 
                 // Utility & mode-specific toolbar
                 row {
-                    style: "w-full items-center justify-between gap-1"
+                    style: row_between
                     row {
                         style: "gap-1"
-                        if .mode == "scientific" {
-                            button .angle_unit { onclick: .CycleAngle, style: pill_active }
-                            button .num_fmt { onclick: .CycleFmt, style: pill_idle }
-                        }
-                        if .mode != "programmer" {
-                            button .hist_label {
-                                onclick: .ToggleHistory
-                                style: if .show_history { pill_active } else { pill_idle }
+                        if .compact {
+                            button "Full" { onclick: .ToggleCompact, style: pill_active }
+                        } else {
+                            if .mode == "scientific" {
+                                button .angle_unit { onclick: .CycleAngle, style: pill_active }
+                                button .num_fmt { onclick: .CycleFmt, style: pill_idle }
                             }
-                            button "Paste" {
-                                onclick: .TogglePaste
-                                style: if .show_paste { pill_active } else { pill_idle }
+                            if .mode != "programmer" {
+                                button .hist_label {
+                                    onclick: .ToggleHistory
+                                    style: if .show_history { pill_active } else { pill_idle }
+                                }
+                                button "Paste" {
+                                    onclick: .TogglePaste
+                                    style: if .show_paste { pill_active } else { pill_idle }
+                                }
                             }
-                        }
-                        if .mode == "programmer" {
-                            button .pword { onclick: .PCycleWord, style: pill_active }
-                            button .psign_lbl { onclick: .PToggleSigned, style: pill_idle }
-                            button .pbit_lbl {
-                                onclick: .PToggleBitView
-                                style: if .pbit_view { pill_active } else { pill_idle }
-                            }
-                            button "Expr" {
-                                onclick: .PToggleExpr
-                                style: if .pexpr_open { pill_active } else { pill_idle }
+                            if .mode == "programmer" {
+                                button .pword { onclick: .PCycleWord, style: pill_active }
+                                button .psign_lbl { onclick: .PToggleSigned, style: pill_idle }
+                                button .pbit_lbl {
+                                    onclick: .PToggleBitView
+                                    style: if .pbit_view { pill_active } else { pill_idle }
+                                }
+                                button "Expr" {
+                                    onclick: .PToggleExpr
+                                    style: if .pexpr_open { pill_active } else { pill_idle }
+                                }
                             }
                         }
                     }
                     row {
                         style: "gap-1"
-                        if .mode == "programmer" {
-                            button "0x" {
-                                onclick: .PToggleCopyPrefix
-                                style: if .pcopy_pfx { pill_active } else { pill_idle }
+                        if !.compact {
+                            if .mode == "programmer" {
+                                button "0x" {
+                                    onclick: .PToggleCopyPrefix
+                                    style: if .pcopy_pfx { pill_active } else { pill_idle }
+                                }
                             }
+                            button "Mini" { onclick: .ToggleCompact, style: pill_idle }
                         }
                         button "⧉ Copy" {
                             onclick: .Copy
@@ -287,7 +307,7 @@ widget App {
                 }
 
                 // Expression line
-                if .mode == "programmer" {
+                if .mode == "programmer" && !.compact {
                     text .pline { style: readout_sub }
                 } else {
                     text .expr_line { style: readout_sub }
@@ -295,34 +315,36 @@ widget App {
 
                 // Main numeric readout
                 if .error != "" {
-                    text .error {
-                        style: "text-2xl font-light text-primary text-right w-full"
-                    }
+                    text .error { style: readout_err }
                 } else {
-                    if .mode == "programmer" {
+                    if .mode == "programmer" && !.compact {
                         text .pbig { style: readout_md }
                     } else {
-                        if .disp_tier == "lg" {
-                            text .display_fmt { style: readout_lg }
+                        if .compact {
+                            text .display_fmt { style: readout_md }
                         } else {
-                            if .disp_tier == "md" {
-                                text .display_fmt { style: readout_md }
+                            if .disp_tier == "lg" {
+                                text .display_fmt { style: readout_lg }
                             } else {
-                                text .display_fmt { style: readout_sm }
+                                if .disp_tier == "md" {
+                                    text .display_fmt { style: readout_md }
+                                } else {
+                                    text .display_fmt { style: readout_sm }
+                                }
                             }
                         }
                     }
                 }
 
-                // Live preview line (Basic / Scientific)
-                if .mode != "programmer" {
+                // Live preview line (Basic / Scientific / Mini)
+                if .mode != "programmer" || .compact {
                     if .error == "" {
                         text .preview { style: readout_sub }
                     }
                 }
 
                 // Programmer 4-base readout + quick decoder strip
-                if .mode == "programmer" {
+                if .mode == "programmer" && !.compact {
                     if .perr == "" {
                         row {
                             style: "w-full gap-1 pt-1"
@@ -362,19 +384,51 @@ widget App {
                         text .pdecode { style: decode_strip }
                     }
                     if .perr != "" {
-                        text .perr {
-                            style: "text-lg font-light text-primary text-right w-full"
-                        }
+                        text .perr { style: readout_err }
                     }
                 }
-                style: disp_panel
+                style: if .compact { disp_panel_mini } else { disp_panel }
+            }
+
+            // ── M4: Compact Mini Mode Keypad (4 cols × 5 rows) ──
+            if .compact {
+                grid {
+                    grid-item { button "C"   { onclick: .Clear,         style: key_fn_mini } }
+                    grid-item { button "⌫"   { onclick: .Backspace,     style: key_fn_mini } }
+                    grid-item { button "%"   { onclick: .Percent,       style: key_fn_mini } }
+                    grid-item { button "/"   { onclick: .Operator("/"), style: key_op_mini } }
+
+                    grid-item { button "7"   { onclick: .Digit(7),      style: key_digit_mini } }
+                    grid-item { button "8"   { onclick: .Digit(8),      style: key_digit_mini } }
+                    grid-item { button "9"   { onclick: .Digit(9),      style: key_digit_mini } }
+                    grid-item { button "*"   { onclick: .Operator("*"), style: key_op_mini } }
+
+                    grid-item { button "4"   { onclick: .Digit(4),      style: key_digit_mini } }
+                    grid-item { button "5"   { onclick: .Digit(5),      style: key_digit_mini } }
+                    grid-item { button "6"   { onclick: .Digit(6),      style: key_digit_mini } }
+                    grid-item { button "-"   { onclick: .Operator("-"), style: key_op_mini } }
+
+                    grid-item { button "1"   { onclick: .Digit(1),      style: key_digit_mini } }
+                    grid-item { button "2"   { onclick: .Digit(2),      style: key_digit_mini } }
+                    grid-item { button "3"   { onclick: .Digit(3),      style: key_digit_mini } }
+                    grid-item { button "+"   { onclick: .Operator("+"), style: key_op_mini } }
+
+                    grid-item { button "+/-" { onclick: .Negate,        style: key_digit_mini } }
+                    grid-item { button "0"   { onclick: .Digit(0),      style: key_digit_mini } }
+                    grid-item { button "."   { onclick: .Dot,           style: key_digit_mini } }
+                    grid-item { button "="   { onclick: .Equals,        style: key_op_mini } }
+
+                    cols: 4
+                    gap: 1
+                    style: "w-full p-2 bg-card rounded-b-2xl"
+                }
             }
 
             // ── M3: Programmer Bitwise Expression Input Bar ──
-            if .mode == "programmer" {
+            if !.compact && .mode == "programmer" {
                 if .pexpr_open {
                     row {
-                        style: "w-full px-3 py-2 bg-muted border-b border-border gap-1 items-center"
+                        style: bar_inline
                         input .pexpr_buf {
                             placeholder: "e.g. (1 << 16) - 1 or 0xFF & 0b1111"
                             oninput: .PExprChanged
@@ -386,10 +440,10 @@ widget App {
             }
 
             // ── M2: Quick Sanitized Paste / Expression Bar ──
-            if .mode != "programmer" {
+            if !.compact && .mode != "programmer" {
                 if .show_paste {
                     row {
-                        style: "w-full px-3 py-2 bg-muted border-b border-border gap-1 items-center"
+                        style: bar_inline
                         input .paste_buf {
                             placeholder: "Paste expr (e.g. 1,200 × 3)"
                             oninput: .PasteChanged
@@ -402,12 +456,12 @@ widget App {
             }
 
             // ── M2: Collapsible History Drawer ──
-            if .mode != "programmer" {
+            if !.compact && .mode != "programmer" {
                 if .show_history {
                     col {
                         style: sub_panel
                         row {
-                            style: "w-full items-center justify-between gap-1"
+                            style: row_between
                             text .hist_info { style: "text-xs text-muted-foreground" }
                             row {
                                 style: "gap-1"
@@ -456,7 +510,7 @@ widget App {
             }
 
             // ── M2: Memory Register Bar (Standard / Scientific) ──
-            if .mode != "programmer" {
+            if !.compact && .mode != "programmer" {
                 row {
                     style: "w-full px-2 pt-2 gap-1 items-center bg-card"
                     button "MC" { onclick: .MemClear, style: if .mem_set { mem_btn } else { mem_btn_dim } }
@@ -471,7 +525,7 @@ widget App {
             }
 
             // ── Scientific Function Block (5 cols × 3 rows) ──
-            if .mode == "scientific" {
+            if !.compact && .mode == "scientific" {
                 grid {
                     grid-item {
                         button "2nd" {
@@ -592,7 +646,7 @@ widget App {
             }
 
             // ── Main Standard / Scientific Keypad (4 cols × 6 rows) ──
-            if .mode != "programmer" {
+            if !.compact && .mode != "programmer" {
                 grid {
                     grid-item { button "%"   { onclick: .Percent,       style: key_fn } }
                     grid-item { button "CE"  { onclick: .ClearEntry,    style: key_fn } }
@@ -631,13 +685,13 @@ widget App {
             }
 
             // ── M3: Programmer Interactive Bit Grid View ──
-            if .mode == "programmer" {
+            if !.compact && .mode == "programmer" {
                 if .pbit_view {
                     col {
                         style: "w-full p-3 bg-card rounded-b-2xl gap-1.5"
                         if .pword == "QWORD" {
                             row {
-                                style: "w-full items-center justify-between pb-1"
+                                style: row_between
                                 text "64-bit bank:" { style: "text-xs text-muted-foreground" }
                                 button .pbank_lbl { onclick: .PToggleBitBank, style: pill_active }
                             }
@@ -645,7 +699,7 @@ widget App {
                         // Bits 31..24 (visible in DWORD / QWORD)
                         if .pbits >= 32 {
                             row {
-                                style: "w-full items-center gap-1"
+                                style: bit_row
                                 text f"${.pboff + 31}..${.pboff + 24}" { style: bit_lbl }
                                 button .b31 { onclick: .PBitToggle(31), style: if .b31 == "1" { bit_on } else { bit_off } }
                                 button .b30 { onclick: .PBitToggle(30), style: if .b30 == "1" { bit_on } else { bit_off } }
@@ -658,7 +712,7 @@ widget App {
                                 button .b24 { onclick: .PBitToggle(24), style: if .b24 == "1" { bit_on } else { bit_off } }
                             }
                             row {
-                                style: "w-full items-center gap-1"
+                                style: bit_row
                                 text f"${.pboff + 23}..${.pboff + 16}" { style: bit_lbl }
                                 button .b23 { onclick: .PBitToggle(23), style: if .b23 == "1" { bit_on } else { bit_off } }
                                 button .b22 { onclick: .PBitToggle(22), style: if .b22 == "1" { bit_on } else { bit_off } }
@@ -674,7 +728,7 @@ widget App {
                         // Bits 15..8 (visible in WORD / DWORD / QWORD)
                         if .pbits >= 16 {
                             row {
-                                style: "w-full items-center gap-1"
+                                style: bit_row
                                 text f"${.pboff + 15}..${.pboff + 8}" { style: bit_lbl }
                                 button .b15 { onclick: .PBitToggle(15), style: if .b15 == "1" { bit_on } else { bit_off } }
                                 button .b14 { onclick: .PBitToggle(14), style: if .b14 == "1" { bit_on } else { bit_off } }
@@ -689,7 +743,7 @@ widget App {
                         }
                         // Bits 7..0 (always visible)
                         row {
-                            style: "w-full items-center gap-1"
+                            style: bit_row
                             text f"${.pboff + 7}..${.pboff}" { style: bit_lbl }
                             button .b7 { onclick: .PBitToggle(7), style: if .b7 == "1" { bit_on } else { bit_off } }
                             button .b6 { onclick: .PBitToggle(6), style: if .b6 == "1" { bit_on } else { bit_off } }
@@ -774,7 +828,7 @@ widget App {
                 }
             }
 
-            style: if .mode == "basic" { shell_card } else { shell_card_wide }
+            style: if .compact { shell_card_mini } else { if .mode == "basic" { shell_card } else { shell_card_wide } }
         }
     }
 
@@ -792,6 +846,7 @@ widget App {
         "!" -> .KeyFact
         "Ctrl+c" -> .Copy
         "Ctrl+h" -> .ToggleHistory
+        "Ctrl+m" -> .ToggleCompact
         "Ctrl+v" -> .TogglePaste
         "Alt+1" -> .ModeBasic
         "Alt+2" -> .ModeSci
@@ -840,6 +895,12 @@ widget App {
             if sw == "QWORD" || sw == "DWORD" || sw == "WORD" || sw == "BYTE" { .pword = sw }
             var ss str = storage.get("calc_psigned")
             if ss == "true" { .psigned = true }
+            var sc str = storage.get("calc_compact")
+            if sc == "true" { .compact = true }
+        }
+        .ToggleCompact -> {
+            .compact = !.compact
+            if .compact { storage.set("calc_compact", "true") } else { storage.set("calc_compact", "false") }
         }
         .Copy -> {
             if .mode == "programmer" {

@@ -20,40 +20,42 @@ from pathlib import Path
 APP_ROOT = Path(__file__).resolve().parents[1]
 APP_ENTRY = APP_ROOT / "src" / "front" / "app.at"
 
-# Basic mode action target indices (M2: mode tabs + History/Paste/Copy + Memory bar + 4x6 keypad).
+# Basic mode action target indices (M4: mode tabs + History/Paste/Mini/Copy + Memory bar + 4x6 keypad).
 B_BASIC, B_SCI, B_PROG = 0, 1, 2
-B_HIST, B_PASTE, B_COPY = 3, 4, 5
-B_MC, B_MR, B_MADD, B_MSUB, B_MS = 6, 7, 8, 9, 10
-B_PERCENT, B_CE, B_CLEAR, B_BACK = 11, 12, 13, 14
-B_LPAREN, B_RPAREN, B_SQRT, B_DIV = 15, 16, 17, 18
-B_7, B_8, B_9, B_MUL = 19, 20, 21, 22
-B_4, B_5, B_6, B_SUB = 23, 24, 25, 26
-B_1, B_2, B_3, B_ADD = 27, 28, 29, 30
-B_NEG, B_0, B_DOT, B_EQ = 31, 32, 33, 34
+B_HIST, B_PASTE, B_MINI, B_COPY = 3, 4, 5, 6
+B_MC, B_MR, B_MADD, B_MSUB, B_MS = 7, 8, 9, 10, 11
+B_PERCENT, B_CE, B_CLEAR, B_BACK = 12, 13, 14, 15
+B_LPAREN, B_RPAREN, B_SQRT, B_DIV = 16, 17, 18, 19
+B_7, B_8, B_9, B_MUL = 20, 21, 22, 23
+B_4, B_5, B_6, B_SUB = 24, 25, 26, 27
+B_1, B_2, B_3, B_ADD = 28, 29, 30, 31
+B_NEG, B_0, B_DOT, B_EQ = 32, 33, 34, 35
 
 # Scientific mode action target indices.
-S_ANGLE, S_FMT, S_HIST, S_PASTE, S_COPY = 3, 4, 5, 6, 7
-S_MC, S_MR, S_MADD, S_MSUB, S_MS = 8, 9, 10, 11, 12
-S_2ND, S_HYP, S_PI, S_E, S_ANS = 13, 14, 15, 16, 17
-S_SIN, S_COS, S_TAN, S_LN, S_LOG = 18, 19, 20, 21, 22
-S_SQ, S_SQRT, S_POW, S_FACT, S_MOD = 23, 24, 25, 26, 27
-S_PERCENT, S_CE, S_CLEAR, S_BACK = 28, 29, 30, 31
-S_LPAREN, S_RPAREN, S_SQRT2, S_DIV = 32, 33, 34, 35
-S_7, S_8, S_9, S_MUL = 36, 37, 38, 39
-S_4, S_5, S_6, S_SUB = 40, 41, 42, 43
-S_1, S_2, S_3, S_ADD = 44, 45, 46, 47
-S_NEG, S_0, S_DOT, S_EQ = 48, 49, 50, 51
+S_ANGLE, S_FMT, S_HIST, S_PASTE, S_MINI, S_COPY = 3, 4, 5, 6, 7, 8
+S_MC, S_MR, S_MADD, S_MSUB, S_MS = 9, 10, 11, 12, 13
+S_2ND, S_HYP, S_PI, S_E, S_ANS = 14, 15, 16, 17, 18
+S_SIN, S_COS, S_TAN, S_LN, S_LOG = 19, 20, 21, 22, 23
+S_SQ, S_SQRT, S_POW, S_FACT, S_MOD = 24, 25, 26, 27, 28
+S_PERCENT, S_CE, S_CLEAR, S_BACK = 29, 30, 31, 32
+S_LPAREN, S_RPAREN, S_SQRT2, S_DIV = 33, 34, 35, 36
+S_7, S_8, S_9, S_MUL = 37, 38, 39, 40
+S_4, S_5, S_6, S_SUB = 41, 42, 43, 44
+S_1, S_2, S_3, S_ADD = 45, 46, 47, 48
+S_NEG, S_0, S_DOT, S_EQ = 49, 50, 51, 52
 
-# Programmer mode action target indices (M3: 64-bit toolbar + 4-base + 6x2 bit ops + 6x1 HEX + 4x5 main).
-P_WORD, P_SIGNED, P_BITVIEW, P_EXPR, P_PFX, P_COPY = 3, 4, 5, 6, 7, 8
-P_HEX, P_DEC, P_OCT, P_BIN = 9, 10, 11, 12
-P_BSWAP = 28
-P_A, P_B, P_C, P_D, P_E, P_F = 29, 30, 31, 32, 33, 34
-P_1, P_ADD, P_NEG, P_EQ = 47, 50, 51, 54
-# In Bit Grid view (DWORD 32-bit): bits 31..0 map to actions 17..48 (action 48 = bit 0, action 40 = bit 8).
-BG_BIT8, BG_BIT0, BG_BSWAP = 40, 48, 51
-# In Expr open view: 17 = PExprChanged, 18 = PExprEval.
-PE_EVAL = 18
+# Programmer mode action target indices (M4: +Mini before Copy).
+P_WORD, P_SIGNED, P_BITVIEW, P_EXPR, P_PFX, P_MINI, P_COPY = 3, 4, 5, 6, 7, 8, 9
+P_HEX, P_DEC, P_OCT, P_BIN = 10, 11, 12, 13
+P_BSWAP = 29
+P_A, P_B, P_C, P_D, P_E, P_F = 30, 31, 32, 33, 34, 35
+P_1, P_ADD, P_NEG, P_EQ = 48, 51, 52, 55
+# In Bit Grid view (DWORD 32-bit): bits 31..0 map to actions 18..49 (action 49 = bit 0, action 41 = bit 8).
+BG_BIT8, BG_BIT0, BG_BSWAP = 41, 49, 52
+# In Expr open view: 18 = PExprChanged, 19 = PExprEval.
+PE_EVAL = 19
+# In Compact Mini Mode: 0 = Full, 1 = Copy, 15 = '2', 16 = '3', 17 = '+', 21 = '='.
+M_FULL, M_2, M_3, M_ADD, M_EQ = 0, 15, 16, 17, 21
 
 
 def require_tool() -> Path:
@@ -304,28 +306,25 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         print(f"  [t15_memory] {e1 + e2:.3f}s")
 
     def test_t16_history_record_recall_and_clear(self):
-        # Compute 2+3=5, then 4*6=24; open History (B_HIST); click slot 0 result (action 9) -> "24"
-        # Wait: when 2 items exist, actions: 6=Prev,7=Next,8=Clear, 9=UseRes(0),10=UseExpr(0), 11=UseRes(1),12=UseExpr(1)
+        # History open actions (with Mini before Copy): 7=Prev,8=Next,9=Clear, 10=UseRes(0),11=UseExpr(0), 12=UseRes(1),13=UseExpr(1)
         ev1, e1 = run_ace_window(
-            script_clicks([B_2, B_ADD, B_3, B_EQ, B_4, B_MUL, B_6, B_EQ, B_HIST, 12])
+            script_clicks([B_2, B_ADD, B_3, B_EQ, B_4, B_MUL, B_6, B_EQ, B_HIST, 13])
         )
         st1 = state_of(ev1)
         self.assertEqual(st1["hist_data"], "4*6||24\n2+3||5")
-        # Slot 1 UseExpr recalled "2+3" into expr for re-editing
         self.assertEqual(st1["display"], "2+3")
-        # Now clear history (action 8)
         ev2, e2 = run_ace_window(
-            script_clicks([B_2, B_ADD, B_3, B_EQ, B_HIST, 8])
+            script_clicks([B_2, B_ADD, B_3, B_EQ, B_HIST, 9])
         )
         self.assertEqual(state_of(ev2)["hist_data"], "")
         print(f"  [t16_history] {e1 + e2:.3f}s")
 
     def test_t17_sanitized_paste_eval(self):
-        # Toggle Paste (B_PASTE=4), type unicode expression into PasteChanged, click PasteEval (action 8)
+        # Toggle Paste (B_PASTE=4), type unicode expression into PasteChanged, click PasteEval (action 9)
         ev, elapsed = run_ace_window([
             f"1:click:0:{B_PASTE}",
             "2:await-type:0:PasteChanged:1200 × 3 ÷ 2 − 1",
-            "3:click:0:8",
+            "3:click:0:9",
         ])
         self.assertEqual(ev["errors"], [])
         st = state_of(ev)
@@ -400,6 +399,26 @@ class TestCalculatorAceAcceptance(unittest.TestCase):
         lbls2 = ev2["frames"][0]["labels"]
         self.assertTrue(any("ASCII 'AB'" in s for s in lbls2), f"missing ASCII 'AB': {lbls2}")
         print(f"  [t21_prog_expr_ascii] {e1 + e2:.3f}s")
+
+    def test_t22_compact_mini_mode_eval_and_restore(self):
+        # Switch to Mini mode (B_MINI=5), compute 2 + 3 = 5, verify compact frame & restore to Full (M_FULL=0)
+        with tempfile.TemporaryDirectory(prefix="calc-mini-") as xdg:
+            ev1, e1 = run_ace_window(
+                script_clicks([B_MINI, M_2, M_ADD, M_3, M_EQ]),
+                xdg_state=xdg,
+            )
+            self.assertEqual(ev1["errors"], [])
+            st1 = state_of(ev1)
+            self.assertEqual(st1["compact"], "true")
+            self.assertEqual(st1["display"], "5")
+            self.assertIn("Full", ev1["frames"][0]["labels"])
+            self.assertNotIn("Scientific", ev1["frames"][0]["labels"])
+            # Process 2 restores Mini mode, then clicks Full (0) to expand back
+            ev2, e2 = run_ace_window(script_clicks([M_FULL]), xdg_state=xdg)
+            st2 = state_of(ev2)
+            self.assertEqual(st2["compact"], "false")
+            self.assertIn("Scientific", ev2["frames"][0]["labels"])
+            print(f"  [t22_mini_mode] {e1 + e2:.3f}s")
 
     def test_dual_instance_isolation(self):
         steps = [f"1:click:0:{B_2}", f"2:click:1:{B_7}"]
