@@ -1,10 +1,12 @@
 name: "calculator"
-version: "1.0.0"
+version: "2.1.0"
+description: "Zero-daemon arbitrary-precision scientific and 64-bit programmer calculator"
 scene: "ui"
 render: "vue"
 icon: "calculator"
 title: "Calculator"
 title_zh: "计算器"
+category: "utilities"
 # PLAN-615 T-04：theme 显式键移除——跟随主题链（CLI > os-config > OS 系统
 # 主题；桌面轨经 config.dark_theme 派生）。显式值会以 pac.at 优先级压过
 # OS 跟随，深浅双主题需求下不声明。
@@ -25,3 +27,13 @@ dep themes {
     path: "vendor/themes"
 }
 front_port: 17810
+
+pacs {
+    id: "auto-calc"
+    title: "AutoCalc"
+    title_zh: "AutoCalc 计算器"
+    repository: "https://github.com/auto-stack/auto-calc"
+    delivery: "user-zip"
+    release_notes: "AutoCalc v2.1.0 商用旗舰版（双端独立便携包首发）：任意精度 BigDecimal 引擎（16D/34D/50D）、S<=>D 分数切换、句中光标编辑、科学函数与 SI 2019 物理常数、64 位程序员模式与交互式 Bit Grid、IEEE-754 F32/F64 双向位编解码、LE/BE 字节序视图、50 条可搜索历史抽屉与零依赖跨平台便携启动器。"
+    keywords: ["calculator", "math", "scientific", "programmer", "bigdecimal", "计算器", "科学计算器"]
+}

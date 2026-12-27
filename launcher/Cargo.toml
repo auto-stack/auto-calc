@@ -1,0 +1,12 @@
+[package]
+name = "auto-calc"
+version = "2.1.0"
+edition = "2021"
+description = "Zero-dependency cross-platform portable launcher for AutoCalc"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
