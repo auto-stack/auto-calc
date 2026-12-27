@@ -107,7 +107,7 @@ widget App {
         MemRecall,
         MemAdd,
         MemSub,
-        MemStore,
+        MemSave,
         TogglePaste,
         PasteChanged(str),
         PasteApply,
@@ -767,7 +767,7 @@ widget App {
                     button "MR" { onclick: .MemRecall, style: if .mem_set { mem_btn } else { mem_btn_dim } }
                     button "M+" { onclick: .MemAdd, style: mem_btn }
                     button "M-" { onclick: .MemSub, style: mem_btn }
-                    button "MS" { onclick: .MemStore, style: mem_btn }
+                    button "MS" { onclick: .MemSave, style: mem_btn }
                     button "←"  { onclick: .CursorLeft, style: pill_idle }
                     button "→"  { onclick: .CursorRight, style: pill_idle }
                     if .mem_set {
@@ -1276,7 +1276,7 @@ widget App {
                 .display = .expr; .just_eval = false
             }
         }
-        .MemStore -> {
+        .MemSave -> {
             var cur str = .display
             if !.just_eval && .expr != "" {
                 var r str = eval_expr_prec(.expr, .angle_unit, .last_ans, .num_fmt, .prec)
