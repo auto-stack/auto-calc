@@ -1,0 +1,27 @@
+[package]
+name = "auto-calc"
+version = "@VERSION@"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+default = ["ui-iced"]
+ui-iced = ["auto-ui-runtime/ui-iced"]
+
+[dependencies]
+auto-ui-runtime = { path = "@ROOT@/auto-ui/crates/auto-ui-runtime" }
+auto-host-runtime = { path = "@ROOT@/auto-lang/crates/auto-host-runtime" }
+serde_json = "1"
+
+[build-dependencies]
+embed-resource = "3"
+
+[patch.crates-io]
+iced_widget = { path = "@ROOT@/auto-ui/crates/patches/iced_widget" }
+iced_wgpu = { path = "@ROOT@/auto-ui/crates/patches/iced_wgpu" }
+
+[profile.release]
+strip = true
+opt-level = "s"

@@ -1,155 +1,78 @@
 #!/usr/bin/env node
-// Cross-platform builder for AutoCalc portable bundle inputs (zero Rust backend).
-// Builds:
-//   1. launcher/target/release/auto-calc[.exe]
-//   2. gen/front/vue/ (via `auto-ui-tool gen-vue <repoRoot>`)
-//   3. gen/front/vue/dist/ (via `pnpm exec vite build`)
-
+// Native delivery uses the same seven Auto modules as the interactive VM.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const isWin = process.platform === "win32";
-const exeExt = isWin ? ".exe" : "";
-
-function run(command, args, options = {}) {
-  const res = spawnSync(command, args, {
-    stdio: "inherit",
-    ...options,
-  });
-  if (res.error) {
-    throw new Error(`failed to execute ${command}: ${res.error.message}`);
-  }
-  if (res.status !== 0) {
-    throw new Error(`${command} ${args.join(" ")} failed with exit code ${res.status}`);
-  }
+const { values } = parseArgs({ options: {
+  "autostack-root": { type: "string" },
+  "build-root": { type: "string" },
+  "auto": { type: "string" },
+  "auto-ui-tool": { type: "string" },
+  "emit-only": { type: "boolean" },
+}});
+if (!values["build-root"]) throw new Error("--build-root is required");
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const root = resolve(values["autostack-root"] || process.env.AUTOSTACK_ROOT || join(repo, ".."));
+const out = resolve(values["build-root"]);
+mkdirSync(out, { recursive: true });
+const staging = mkdtempSync(join(out, "source-"));
+for (const name of ["pac.at", "src", "vendor"]) {
+  cpSync(join(repo, name), join(staging, name), { recursive: true });
+}
+const version = /^version:\s*"([^"]+)"/mu.exec(readFileSync(join(staging, "pac.at"), "utf8"))[1];
+const env = {
+  ...process.env, AUTO_VM_MERGE: "0",
+  AUTO_LANG_ROOT: join(root, "auto-lang"), AUTO_UI_ROOT: join(root, "auto-ui"),
+  CARGO_MANIFEST_DIR: join(root, "auto-lang", "crates", "auto-lang"),
+};
+if (values["auto-ui-tool"]) env.AUTO_UI_TOOL_BIN = resolve(values["auto-ui-tool"]);
+function run(tool, args, cwd, env) {
+  const p = spawnSync(tool, args, { cwd, env, stdio: "inherit" });
+  if (p.error) throw p.error;
+  if (p.status !== 0) throw new Error(tool + " failed: " + p.status);
 }
 
-function whichFirst(candidates) {
-  for (const c of candidates) {
-    if (!c) continue;
-    if (c.includes("/") || c.includes("\\")) {
-      if (existsSync(c)) return resolve(c);
-      continue;
-    }
-    const probe = spawnSync(isWin ? "where.exe" : "which", [c], { encoding: "utf8" });
-    if (probe.status === 0 && probe.stdout) {
-      const first = probe.stdout.split(/\r?\n/u).find((l) => l.trim().length > 0);
-      if (first) return first.trim();
-    }
-  }
-  return null;
+// The current A2R emitter accepts value bindings in named form.
+const appFile = join(staging, "src/front/app.at");
+const app = readFileSync(appFile, "utf8");
+// A resizable standalone window must also scroll through tall programmer/history panels.
+writeFileSync(appFile, app
+  .replace(/input \.(\w+) \{/gu, "input (value: .$1) {")
+  .replace(/style: if \.compact \{ shell_card_mini \}.*$/mu,
+    'style: "w-full h-full overflow-y-auto bg-card"'));
+run(values.auto || "auto", ["gen", "-r", "rust", "-o", "generated"], staging, env);
+const code = readFileSync(join(staging, "generated/src/main.rs"), "utf8");
+const end = code.indexOf("fn main() ->");
+if (end < 0 || code.includes("compile_error!(")) throw new Error("A2R failed to emit a native component");
+
+// A2R makes anonymous multi-control branches into columns even inside
+// a row. Keep both groups on the primary toolbar horizontal.
+const toolbar = code.indexOf('View::row().style("w-full items-center justify-between gap-1")');
+const badges = code.indexOf('.child(if self.toast != ""', toolbar);
+if (toolbar < 0 || badges < 0 || badges > end) throw new Error("A2R toolbar changed");
+const row = code.slice(toolbar, badges).replaceAll("View::col().child", 'View::row().style("gap-1").child');
+// Current A2R emits duplicate calls for computed getters, wrong types for
+// the two word-width getters and an empty nested translation expression.
+const component = (code.slice(0, toolbar) + row + code.slice(badges, end))
+  .replaceAll("()()", "()")
+  .replace("fn pbits(&self) -> i64", "fn pbits(&self) -> i32")
+  .replace("fn pboff(&self) -> String", "fn pboff(&self) -> i32")
+  .replace('if self.dark_mode {  } else { "".to_string() }',
+    'match (self.dark_mode, self.lang.as_str()) { (true,"zh")=>"深色", (false,"zh")=>"浅色", (true,_)=>"Dark", (false,_)=>"Light" }.to_owned()')
+  .replace("self.dark_mode = !(self.dark_mode);", "$& theme::set_dark_mode(self.dark_mode);");
+const crate = join(out, "native");
+mkdirSync(join(crate, "src"), { recursive: true });
+writeFileSync(join(crate, "src/main.rs"), '#![cfg_attr(windows, windows_subsystem = "windows")]\n' +
+  component + readFileSync(join(repo, "desktop/entry.rs"), "utf8"));
+const manifest = readFileSync(join(repo, "desktop/Cargo.toml.in"), "utf8")
+  .replaceAll("@ROOT@", root.replaceAll("\\", "/")).replace("@VERSION@", version);
+writeFileSync(join(crate, "Cargo.toml"), manifest);
+for (const name of ["build.rs", "calculator.ico", "calculator.rc"]) {
+  cpSync(join(repo, "desktop", name), join(crate, name));
 }
-
-function inferAutostackRoot(explicit) {
-  if (explicit) return resolve(explicit);
-  const envRoot = process.env.AUTOSTACK_ROOT;
-  if (envRoot && existsSync(envRoot)) return resolve(envRoot);
-  for (const candidate of [resolve(repoRoot, ".."), resolve(repoRoot, "..", ".."), resolve(repoRoot, "..", "..", "..")]) {
-    if (existsSync(join(candidate, "auto-lang")) && existsSync(join(candidate, "auto-ui"))) {
-      return candidate;
-    }
-  }
-  return resolve(repoRoot, "..");
+if (!values["emit-only"]) {
+  run("cargo", ["build", "--release", "-j", "3"], crate, process.env);
 }
-
-function main() {
-  const { values } = parseArgs({
-    options: {
-      "autostack-root": { type: "string" },
-      "auto-ui-tool": { type: "string" },
-      "skip-launcher": { type: "boolean", default: false },
-      "skip-gen": { type: "boolean", default: false },
-      "skip-vue": { type: "boolean", default: false },
-    },
-  });
-
-  const startMs = Date.now();
-  const autostackRoot = inferAutostackRoot(values["autostack-root"]);
-  const autoUiTool = whichFirst([
-    values["auto-ui-tool"],
-    process.env.AUTO_UI_TOOL_BIN,
-    process.env.PACS_AUTO_UI_TOOL,
-    join(autostackRoot, "auto-ui", "target", "release", `auto-ui-tool${exeExt}`),
-    join(autostackRoot, "auto-ui", "target", "debug", `auto-ui-tool${exeExt}`),
-    join(repoRoot, "..", "auto-ui", "target", "release", `auto-ui-tool${exeExt}`),
-    join(repoRoot, "..", "auto-ui", "target", "debug", `auto-ui-tool${exeExt}`),
-    "auto-ui-tool",
-  ]);
-
-  const buildEnv = { ...process.env };
-  const stdlibManifestDir = join(autostackRoot, "auto-lang", "crates", "auto-lang");
-  if (!buildEnv.CARGO_MANIFEST_DIR && existsSync(join(autostackRoot, "auto-lang", "stdlib", "auto"))) {
-    buildEnv.CARGO_MANIFEST_DIR = stdlibManifestDir;
-  }
-
-  // 1. Portable launcher (release)
-  if (!values["skip-launcher"]) {
-    process.stdout.write("[build-inputs] 1/3 building release launcher...\n");
-    run("cargo", ["build", "--release", "--manifest-path", join(repoRoot, "launcher", "Cargo.toml")], {
-      cwd: repoRoot,
-      env: buildEnv,
-    });
-  }
-  const launcherBin = join(repoRoot, "launcher", "target", "release", `auto-calc${exeExt}`);
-  if (!existsSync(launcherBin)) {
-    throw new Error(`launcher release binary missing: ${launcherBin}`);
-  }
-
-  // 2. Vue codegen from pac.at
-  if (!values["skip-gen"]) {
-    process.stdout.write("[build-inputs] 2/3 generating Vue frontend from pac.at...\n");
-    if (!autoUiTool) {
-      throw new Error("auto-ui-tool not found; pass --auto-ui-tool or set AUTO_UI_TOOL_BIN");
-    }
-    run(autoUiTool, ["gen-vue", repoRoot], {
-      cwd: repoRoot,
-      env: buildEnv,
-    });
-  }
-
-  // 3. Vue production bundle
-  const vueDir = join(repoRoot, "gen", "front", "vue");
-  if (!values["skip-vue"]) {
-    process.stdout.write("[build-inputs] 3/3 building Vue production bundle...\n");
-    if (!existsSync(join(vueDir, "package.json"))) {
-      throw new Error(`missing generated Vue project: ${join(vueDir, "package.json")}`);
-    }
-    const pnpmCmd = isWin ? "pnpm.cmd" : "pnpm";
-    const pnpmOpts = { cwd: vueDir, env: buildEnv, shell: isWin };
-    if (!existsSync(join(vueDir, "node_modules", ".bin", isWin ? "vite.cmd" : "vite"))) {
-      const frozen = spawnSync(pnpmCmd, ["install", "--frozen-lockfile"], { stdio: "inherit", ...pnpmOpts });
-      if (frozen.status !== 0) {
-        const plain = spawnSync(pnpmCmd, ["install"], { stdio: "inherit", ...pnpmOpts });
-        if (plain.status !== 0) {
-          run(pnpmCmd, ["install", "--prefer-offline", "--no-frozen-lockfile", "--registry=https://registry.npmmirror.com"], pnpmOpts);
-        }
-      }
-    }
-    run(pnpmCmd, ["exec", "vite", "build"], pnpmOpts);
-  }
-
-  const webDistDir = join(vueDir, "dist");
-  if (!values["skip-vue"] && !existsSync(join(webDistDir, "index.html"))) {
-    throw new Error(`missing built Vue bundle: ${join(webDistDir, "index.html")}`);
-  }
-
-  process.stdout.write(
-    `${JSON.stringify(
-      {
-        ok: true,
-        autostack_root: autostackRoot,
-        launcher: launcherBin,
-        web_dist: webDistDir,
-        elapsed_ms: Date.now() - startMs,
-      },
-      null,
-      2,
-    )}\n`,
-  );
-}
-
-main();

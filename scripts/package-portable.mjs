@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Cross-platform portable packager for AutoCalc via AutoPacs.
 
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,33 +11,6 @@ import { parseArgs } from "node:util";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const defaultOs = process.platform === "win32" ? "windows" : "linux";
 const defaultArch = process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : process.arch;
-
-function copyTreeNoSymlinks(srcDir, dstDir) {
-  if (!existsSync(srcDir)) throw new Error(`missing directory: ${srcDir}`);
-  mkdirSync(dstDir, { recursive: true });
-  for (const name of readdirSync(srcDir)) {
-    const src = join(srcDir, name);
-    const dst = join(dstDir, name);
-    const stat = lstatSync(src);
-    if (stat.isSymbolicLink()) {
-      throw new Error(`symlink is not allowed in bundle input: ${src}`);
-    }
-    if (stat.isDirectory()) {
-      copyTreeNoSymlinks(src, dst);
-    } else if (stat.isFile()) {
-      cpSync(src, dst);
-    }
-  }
-}
-
-function findLauncherBinary(osName) {
-  const ext = osName === "windows" ? ".exe" : "";
-  const rel = join(repoRoot, "launcher", "target", "release", `auto-calc${ext}`);
-  if (existsSync(rel)) return rel;
-  const dbg = join(repoRoot, "launcher", "target", "debug", `auto-calc${ext}`);
-  if (existsSync(dbg)) return dbg;
-  throw new Error(`cannot find compiled launcher binary auto-calc${ext} under launcher/target/{release,debug}`);
-}
 
 async function main() {
   const { values } = parseArgs({
@@ -47,8 +21,7 @@ async function main() {
       version: { type: "string" },
       os: { type: "string" },
       arch: { type: "string" },
-      launcher: { type: "string" },
-      "web-dist": { type: "string" },
+      "native-bin": { type: "string" },
       packager: { type: "string" },
       "pacs-root": { type: "string" },
       products: { type: "string" },
@@ -72,12 +45,12 @@ async function main() {
   const { packagePayload, verifyPayload } = await import(pathToFileURL(join(pacsRoot, "scripts", "package-payload.mjs")).href);
 
   const ext = osName === "windows" ? ".exe" : "";
-  const launcherBin = resolve(values.launcher || findLauncherBinary(osName));
-  const webDistDir = resolve(values["web-dist"] || join(repoRoot, "gen", "front", "vue", "dist"));
-  if (!existsSync(join(webDistDir, "index.html"))) {
-    throw new Error(`missing built Vue production bundle: ${join(webDistDir, "index.html")} (run vite build first)`);
+  if (osName !== defaultOs || arch !== defaultArch || !["win32", "linux"].includes(process.platform)) {
+    throw new Error("verify the native build on the target OS and architecture");
   }
-
+  if (!values["native-bin"]) throw new Error("--native-bin is required");
+  const nativeBin = resolve(values["native-bin"]);
+  if (!lstatSync(nativeBin).isFile()) throw new Error("--native-bin must be a regular file");
   const stage = mkdtempSync(join(tmpdir(), "auto-calc-pkg-"));
   try {
     const inputDir = join(stage, "input");
@@ -85,17 +58,20 @@ async function main() {
 
     const pacRaw = readFileSync(join(repoRoot, "pac.at"), "utf8");
     const verMatch = /version:\s*"([^"]+)"/u.exec(pacRaw);
-    const effectiveVersion = values.version || verMatch?.[1] || "2.1.0";
-    const effectivePac = join(stage, "pac.at");
-    writeFileSync(
-      effectivePac,
-      pacRaw.replace(/version:\s*"[^"]+"/u, `version: "${effectiveVersion}"`),
-      "utf8",
-    );
-
-    cpSync(launcherBin, join(inputDir, `auto-calc${ext}`));
-    copyTreeNoSymlinks(webDistDir, join(inputDir, "web"));
-    cpSync(effectivePac, join(inputDir, "pac.at"));
+    const version = verMatch?.[1];
+    if (!version || (values.version && values.version !== version)) {
+      throw new Error("version must match pac.at");
+    }
+    const effectivePac = join(repoRoot, "pac.at");
+    const entry = join(inputDir, `auto-calc${ext}`);
+    cpSync(nativeBin, entry);
+    const check = spawnSync(entry, ["--self-check"], {
+      cwd: inputDir, timeout: 8000, encoding: "utf8", windowsHide: true,
+      env: { ...process.env, TMP: stage, TEMP: stage, TMPDIR: stage },
+    });
+    if (check.status !== 0 || check.stdout?.trim() !== `auto-calc ${version} native OK`) {
+      throw new Error(`native self-check failed: ${check.error || check.stderr || check.status}`);
+    }
 
     const packager = values.packager || process.env.PACS_PACKAGER;
     const products = values.products || join(pacsRoot, "catalog", "products.at");

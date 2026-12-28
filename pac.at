@@ -1,8 +1,7 @@
 name: "calculator"
-version: "2.1.0"
+version: "2.1.1"
 description: "Zero-daemon arbitrary-precision scientific and 64-bit programmer calculator"
 scene: "ui"
-render: "vue"
 icon: "calculator"
 title: "Calculator"
 title_zh: "计算器"
@@ -34,6 +33,6 @@ pacs {
     title_zh: "AutoCalc 计算器"
     repository: "https://github.com/auto-stack/auto-calc"
     delivery: "user-zip"
-    release_notes: "AutoCalc v2.1.0 商用旗舰版（双端独立便携包首发）：任意精度 BigDecimal 引擎（16D/34D/50D）、S<=>D 分数切换、句中光标编辑、科学函数与 SI 2019 物理常数、64 位程序员模式与交互式 Bit Grid、IEEE-754 F32/F64 双向位编解码、LE/BE 字节序视图、50 条可搜索历史抽屉与零依赖跨平台便携启动器。"
+    release_notes: "AutoCalc 2.1.1 原生桌面版，内置主题、任意精度计算、科学函数和 64 位程序员模式，离线运行，无需浏览器。"
     keywords: ["calculator", "math", "scientific", "programmer", "bigdecimal", "计算器", "科学计算器"]
 }

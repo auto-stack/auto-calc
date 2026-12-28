@@ -29,6 +29,20 @@ src/front/
 
 ## 运行与验证
 
+### Windows / Linux 原生发行
+
+从 2.1.1 开始，桌面发行入口将 `src/front` 的七个模块编译为 AutoUI / Iced 原生程序，内嵌主题和 Windows 图标。安装目录只需 `auto-calc.exe` 或 `auto-calc`。旧的 `launcher/` 和 Vue 生成物仅供历史版本或 Web 开发使用，禁止用于 AutoPacs 桌面发布。
+
+构建机需安装 Node.js、Rust、目标系统编译工具链，并准备同一 AutoStack 根目录下的 `auto-ui`、`auto-lang`、`auto` 和 `auto-ui-tool`。以下命令在目标系统上运行，`--build-root` 选择源码仓库外的专用构建目录。若两个工具已在 PATH 中，可省略相应参数。
+
+```sh
+node scripts/build-portable-inputs.mjs --autostack-root <AutoStack> --auto <auto> --auto-ui-tool <auto-ui-tool> --build-root <build>
+<build>/native/target/release/auto-calc --self-check
+node scripts/package-portable.mjs --native-bin <build>/native/target/release/auto-calc --commit <40位提交号> --tag <Git标签> --output-dir <out> --pacs-root <auto-pacs>
+```
+
+Windows 路径要加 `.exe`。如需复用已验证的原生依赖，可在构建命令中指定 `--emit-only`，用生成的 `<build>/native` 项目单独编译。自检在隔离的临时存储中检查数字键、基础计算、精确小数、科学函数和位运算。打包时会在独立目录复验自检输出和版本，发布前还需要从仅含程序的目录实际打开窗口、操作按键并确认没有启动浏览器。
+
 ### 运行全量测试套件（37 项：核心单测 + v2.0/v2.1 专项 + 发布门控 + ACE 真窗 T1–T22）
 
 ```sh
